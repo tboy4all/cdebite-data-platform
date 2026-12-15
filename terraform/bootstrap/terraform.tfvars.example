@@ -2,6 +2,8 @@
 #   cp terraform.tfvars.example terraform.tfvars
 # terraform.tfvars is git-ignored; this .example file is committed as a template.
 
-owner       = "yourhandle" # lowercase, 3-20 chars, e.g. "tghost"
-aws_profile = "default"    # the profile name in ~/.aws/credentials
-aws_region  = "eu-central-1"
+owner              = "yourhandle"        # lowercase, 3-20 chars, e.g. "taiye"
+aws_profile        = "cdebite"           # profile for YOUR PERSONAL AWS account (not cde-course)
+aws_region         = "eu-north-1"
+budget_alert_email = "you@example.com"   # where budget alerts are sent
+monthly_budget_usd = "10"

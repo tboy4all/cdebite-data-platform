@@ -1,30 +1,40 @@
 # =============================================================================
-# .gitignore — create this BEFORE your first commit.
-# Rule of thumb: secrets, generated files and local state never go to GitHub.
+# .gitignore
+# RULE: comments must be on their OWN line. Git does NOT support comments at
+# the end of a pattern line: "*.tfvars  # note" is read as one pattern that
+# includes the text "# note", and then it matches nothing.
+# Check any file with:  git check-ignore -v <path>
 # =============================================================================
 
-# ---------- Secrets & credentials (the README's #1 rule) ----------
+# ---------- Secrets & credentials ----------
 .env
 *.env
-!.env.example                 # the "!" un-ignores the template (no real values in it)
+# the "!" un-ignores the template (it holds no real values)
+!.env.example
 secrets/
-*service_account*.json        # Google service-account key files
+# Google service-account key files
+*service_account*.json
 *credentials*.json
-*.pem                         # Snowflake key-pair private keys
+# Snowflake key-pair private keys
+*.pem
 *.p8
 .aws/
 
 # ---------- Terraform ----------
-.terraform/                   # downloaded providers/modules (re-created by `terraform init`)
-*.tfstate                     # state can contain secrets in PLAIN TEXT
+# downloaded providers (hundreds of MB), re-created by `terraform init`
+**/.terraform/*
+.terraform/
+# state can contain secrets in plain text
+*.tfstate
 *.tfstate.*
 *.tfplan
 tfplan
 crash.log
-*.tfvars                      # your real variable values
-!*.tfvars.example             # ...but keep the templates
-# NOTE: .terraform.lock.hcl is NOT ignored on purpose — commit it.
-# It pins exact provider versions so everyone (and CI) uses the same ones.
+# real variable values stay local; the .example templates are committed
+*.tfvars
+!*.tfvars.example
+# NOTE: .terraform.lock.hcl is deliberately NOT ignored. Commit it:
+# it pins the exact provider versions for everyone, including CI.
 
 # ---------- Python ----------
 __pycache__/
@@ -55,4 +65,3 @@ airflow/airflow.cfg
 .idea/
 .vscode/
 *.swp
-*.swo

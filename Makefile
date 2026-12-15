@@ -2,18 +2,23 @@
 # Makefile: short, documented shortcuts for the commands we run often.
 # Run `make` (or `make help`) to list them.
 # IMPORTANT: lines under a target MUST start with a TAB, not spaces.
-# We add targets for later steps (terraform, dbt, extract) as we build them.
+# We add targets for later steps (dbt, extract) as we build them.
 # =============================================================================
 
 # These names are commands, not files. Without .PHONY, a file called "test"
 # in the folder would make `make test` print "up to date" and do nothing.
-.PHONY: help setup lint format test build init up down logs ps
+.PHONY: help setup lint format test build init up down logs ps \
+        tf-init tf-validate tf-plan tf-apply tf-output
 
 # Typing plain `make` runs `help`.
 .DEFAULT_GOAL := help
 
+# Which Terraform folder the tf-* targets act on. "?=" means "use this unless
+# overridden", e.g.  make tf-plan TF_DIR=terraform/bootstrap
+TF_DIR ?= terraform/platform
+
 help: ## show available commands
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
 
 # ---------- Python (uv) ----------
 setup: ## create .venv with main + dev + dbt deps from uv.lock
@@ -31,6 +36,24 @@ format: ## auto-fix Python and Terraform formatting
 
 test: ## run unit tests (fails with "no tests collected" until we write some)
 	uv run pytest -q
+
+# ---------- Terraform ----------
+# -chdir runs Terraform as if you had cd'd into TF_DIR (the plan file lands there too).
+tf-init: ## terraform init      (bootstrap: make tf-init TF_DIR=terraform/bootstrap)
+	terraform -chdir=$(TF_DIR) init
+
+tf-validate: ## check formatting + syntax (no AWS calls)
+	terraform -chdir=$(TF_DIR) fmt -check
+	terraform -chdir=$(TF_DIR) validate
+
+tf-plan: ## preview changes and save them to tfplan
+	terraform -chdir=$(TF_DIR) plan -out=tfplan
+
+tf-apply: ## apply EXACTLY the saved tfplan (run tf-plan first)
+	terraform -chdir=$(TF_DIR) apply tfplan
+
+tf-output: ## print outputs (bucket names, ARNs, ...)
+	terraform -chdir=$(TF_DIR) output
 
 # ---------- Docker / Airflow ----------
 build: ## build the Airflow image

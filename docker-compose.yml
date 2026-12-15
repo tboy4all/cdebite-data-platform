@@ -35,8 +35,11 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
     # AWS: read your host's ~/.aws (mounted read-only below). No keys in env vars.
-    AWS_PROFILE: ${AWS_PROFILE:-default}
-    AWS_DEFAULT_REGION: eu-central-1
+    # Default profile = your personal (platform) account. The ingestion code
+    # explicitly uses SOURCE_AWS_PROFILE (from .env) for reads from the course account.
+    AWS_PROFILE: ${PLATFORM_AWS_PROFILE:-cdebite}
+    AWS_DEFAULT_REGION: eu-north-1 # platform (personal) account region
+    SOURCE_AWS_REGION: eu-central-1 # course account: source bucket + Supabase SSM live here
     AWS_SHARED_CREDENTIALS_FILE: /home/airflow/.aws/credentials
     AWS_CONFIG_FILE: /home/airflow/.aws/config
     # Google service-account key, mounted read-only from outside the repo.

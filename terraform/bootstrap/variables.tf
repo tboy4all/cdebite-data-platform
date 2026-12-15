@@ -5,15 +5,18 @@
 # =============================================================================
 
 variable "aws_region" {
-  description = "AWS region for all bootstrap resources."
+  # eu-north-1 (Stockholm): the AWS Free plan only allows resource creation in
+  # the account's home region (verified: eu-central-1 and us-east-1 are denied
+  # by an SCP). Still an EU region, so customer data stays in the EU (GDPR).
+  description = "AWS region for all platform resources."
   type        = string
-  default     = "eu-central-1"
+  default     = "eu-north-1"
 }
 
 variable "aws_profile" {
-  description = "AWS CLI profile name from ~/.aws/credentials."
+  description = "AWS CLI profile for YOUR PERSONAL account (where all project infrastructure lives)."
   type        = string
-  default     = "default"
+  default     = "cdebite"
 }
 
 variable "project" {
@@ -23,7 +26,7 @@ variable "project" {
 }
 
 variable "owner" {
-  description = "Your short unique handle (e.g. 'tghost'). Goes into bucket names, because the AWS account is shared with other students and S3 names are globally unique."
+  description = "Your short unique handle (e.g. 'taiye'). Goes into resource names and the Owner tag. S3 bucket names are unique across ALL AWS accounts worldwide."
   type        = string
 
   validation {
@@ -31,6 +34,22 @@ variable "owner" {
     condition     = can(regex("^[a-z0-9-]{3,20}$", var.owner))
     error_message = "owner must be 3-20 chars: lowercase letters, digits or hyphens."
   }
+}
+
+variable "budget_alert_email" {
+  description = "Email address that receives AWS budget alerts."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.budget_alert_email))
+    error_message = "budget_alert_email must be a valid email address."
+  }
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly cost limit in USD for budget alerts (a string, as the AWS API expects)."
+  type        = string
+  default     = "10"
 }
 
 variable "noncurrent_version_retention_days" {

@@ -26,12 +26,12 @@ terraform {
   #
   # Backend blocks cannot use variables — values must be literal strings.
   # ---------------------------------------------------------------------------
-  # backend "s3" {
-  #   bucket       = "PASTE_state_bucket_name_OUTPUT_HERE"
-  #   key          = "bootstrap/terraform.tfstate"  # path of the state file inside the bucket
-  #   region       = "eu-central-1"
-  #   encrypt      = true                           # encrypt the state object at rest
-  #   use_lockfile = true                           # S3-native lock: stops two applies at once
-  #   # profile    = "cdebite"                      # uncomment if you use a named AWS CLI profile
-  # }
+  backend "s3" {
+    bucket       = "cdebite-taiye-tfstate-141226339199"
+    key          = "bootstrap/terraform.tfstate"  # path of the state file inside the bucket
+    region       = "eu-north-1"
+    encrypt      = true                           # encrypt the state object at rest
+    use_lockfile = true                           # S3-native lock: stops two applies at once
+    profile    = "cdebite"                      # uncomment if you use a named AWS CLI profile
+  }
 }
