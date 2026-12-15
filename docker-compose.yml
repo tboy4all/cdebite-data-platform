@@ -1,0 +1,144 @@
+# =============================================================================
+# docker-compose.yml: runs Airflow 3 locally with OUR image.
+#
+# Containers:
+#   postgres               Airflow's metadata DB (DAG runs, task states). NOT our data.
+#   airflow-init           one-shot: migrate the DB, create the admin user, then exit
+#   airflow-apiserver      UI + REST API at http://localhost:8080
+#   airflow-scheduler      decides what runs when; LocalExecutor runs tasks here
+#   airflow-dag-processor  parses DAG files (a separate process in Airflow 3)
+#
+# Deliberately left out (vs the official file): Redis, Celery workers, Flower
+# (LocalExecutor doesn't need them) and the triggerer (we don't use deferrable
+# operators). Fewer containers = less RAM and fewer moving parts.
+# =============================================================================
+
+# "x-" blocks are reusable fragments. &name defines an anchor, *name reuses it,
+# and "<<:" merges it into a service.
+x-airflow-common: &airflow-common
+  build: .
+  image: ${IMAGE_NAME:-cdebite-airflow}:${IMAGE_TAG:-local}
+  env_file: .env # pipeline config (bucket names etc.)
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    # Fernet encrypts Airflow Connections/Variables stored in the metadata DB.
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    # Airflow 3 components authenticate to each other with JWTs. Every
+    # container MUST share the same secret, or tasks fail with "invalid token".
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY}
+    # Airflow 3: tasks report their state to the API server at this address.
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
+    # AWS: read your host's ~/.aws (mounted read-only below). No keys in env vars.
+    AWS_PROFILE: ${AWS_PROFILE:-default}
+    AWS_DEFAULT_REGION: eu-central-1
+    AWS_SHARED_CREDENTIALS_FILE: /home/airflow/.aws/credentials
+    AWS_CONFIG_FILE: /home/airflow/.aws/config
+    # Google service-account key, mounted read-only from outside the repo.
+    GOOGLE_APPLICATION_CREDENTIALS: /opt/secrets/google_sa.json
+  volumes:
+    # Live-mount code you edit often, so changes appear without a rebuild.
+    - ./airflow/dags:/opt/airflow/dags
+    - ./airflow/plugins:/opt/airflow/plugins
+    - ./airflow/logs:/opt/airflow/logs
+    - ./dbt:/opt/cdebite/dbt
+    # Credentials: READ-ONLY, from your home folder, never from the repo.
+    - ${HOME}/.aws:/home/airflow/.aws:ro
+    - ${SECRETS_DIR}:/opt/secrets:ro
+  # Run as YOUR host user id, so files written to ./airflow/logs are yours.
+  user: '${AIRFLOW_UID:-50000}:0'
+  depends_on: &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow # local-only metadata DB, never exposed
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-db-volume:/var/lib/postgresql/data # survives `docker compose down`
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'airflow']
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: always
+
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        mkdir -p /opt/airflow/logs
+        chown -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/logs
+        exec /entrypoint airflow version
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: 'true' # create/upgrade the metadata tables
+      _AIRFLOW_WWW_USER_CREATE: 'true' # create the UI admin user
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-admin}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+    user: '0:0' # root, only to fix folder ownership
+
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      - '8080:8080'
+    healthcheck:
+      test: ['CMD', 'curl', '--fail', 'http://localhost:8080/api/v2/version']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    healthcheck:
+      test: ['CMD', 'curl', '--fail', 'http://localhost:8974/health']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"',
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-db-volume:

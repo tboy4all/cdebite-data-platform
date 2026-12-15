@@ -1,0 +1,20 @@
+# Files Docker must NOT send into the build. This makes builds faster and
+# stops secrets from ever being baked into an image layer.
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+.env
+*.env
+secrets/
+*service_account*.json
+*.pem
+terraform/
+docs/
+airflow/logs/
+dbt/**/target/
+dbt/**/dbt_packages/
+dbt/**/logs/
+.ruff_cache
+.pytest_cache

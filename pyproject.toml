@@ -1,0 +1,67 @@
+# =============================================================================
+# pyproject.toml: ONE file that describes the Python side of the project.
+# uv reads it, resolves every dependency, and writes exact versions to uv.lock.
+# Commit BOTH files: pyproject = what we want, uv.lock = exactly what we got.
+# =============================================================================
+
+[project]
+name = "cdebite-data-platform"
+version = "0.1.0"
+description = "CDEBite unified data platform: ingestion, dbt models and Airflow orchestration"
+# Pinned to 3.12 because the Airflow Docker image uses Python 3.12.
+# Local dev and the container must resolve the SAME versions.
+requires-python = ">=3.12,<3.13"
+
+# Runtime dependencies of the INGESTION code (the extractors and loaders).
+# Lower bounds only; uv.lock pins the exact versions.
+dependencies = [
+    "boto3>=1.35",                     # AWS SDK: S3 read/write, SSM Parameter Store
+    "psycopg[binary]>=3.2",            # PostgreSQL driver (psycopg 3) for Supabase
+    "pyarrow>=17.0",                   # write/read Parquet, schema handling
+    "pandas>=2.2",                     # tabular cleaning of Google Sheets data
+    "gspread>=6.1",                    # Google Sheets API client
+    "google-auth>=2.35",               # service-account authentication for Google
+    "snowflake-connector-python>=3.12",# run COPY INTO from the loader
+    "cryptography>=43.0",              # Snowflake key-pair auth + Airflow Fernet key
+    "tenacity>=9.0",                   # retry with backoff on flaky API/network calls
+]
+
+# Dependency groups are NOT installed in production unless asked for.
+[dependency-groups]
+dev = [
+    "ruff>=0.8",                       # linter + formatter (used by CI)
+    "sqlfluff>=3.2",                   # SQL linter for dbt models (used by CI)
+    "pytest>=8.3",                     # unit tests
+    "moto[s3,ssm]>=5.0",               # fake AWS for tests: no real cloud calls
+    "pre-commit>=4.0",                 # run lint + secret checks before each commit
+]
+dbt = [
+    "dbt-core>=1.10,<2.0",             # the dbt engine
+    "dbt-snowflake>=1.10,<2.0",        # dbt adapter for Snowflake
+]
+
+# Build settings: lets uv install our code (ingestion/cdebite_ingestion) as a
+# real package, so `import cdebite_ingestion` works anywhere.
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ingestion/cdebite_ingestion"]
+
+# ---------- Ruff (lint + format) ----------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F = pycodestyle + pyflakes basics, I = import order, B = common bugs,
+# UP = modern syntax, S = security (flags hard-coded passwords, SQL injection).
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"ingestion/tests/**" = ["S101"]        # `assert` is normal in tests
+
+# ---------- Pytest ----------
+[tool.pytest.ini_options]
+testpaths = ["ingestion/tests"]

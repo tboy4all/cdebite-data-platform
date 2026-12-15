@@ -1,0 +1,7 @@
+# Copy this file to terraform.tfvars and fill in your values:
+#   cp terraform.tfvars.example terraform.tfvars
+# terraform.tfvars is git-ignored; this .example file is committed as a template.
+
+owner       = "yourhandle" # lowercase, 3-20 chars, e.g. "tghost"
+aws_profile = "default"    # the profile name in ~/.aws/credentials
+aws_region  = "eu-central-1"

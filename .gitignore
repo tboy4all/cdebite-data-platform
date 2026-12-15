@@ -1,0 +1,58 @@
+# =============================================================================
+# .gitignore — create this BEFORE your first commit.
+# Rule of thumb: secrets, generated files and local state never go to GitHub.
+# =============================================================================
+
+# ---------- Secrets & credentials (the README's #1 rule) ----------
+.env
+*.env
+!.env.example                 # the "!" un-ignores the template (no real values in it)
+secrets/
+*service_account*.json        # Google service-account key files
+*credentials*.json
+*.pem                         # Snowflake key-pair private keys
+*.p8
+.aws/
+
+# ---------- Terraform ----------
+.terraform/                   # downloaded providers/modules (re-created by `terraform init`)
+*.tfstate                     # state can contain secrets in PLAIN TEXT
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.tfvars                      # your real variable values
+!*.tfvars.example             # ...but keep the templates
+# NOTE: .terraform.lock.hcl is NOT ignored on purpose — commit it.
+# It pins exact provider versions so everyone (and CI) uses the same ones.
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# ---------- dbt ----------
+dbt/**/target/
+dbt/**/dbt_packages/
+dbt/**/logs/
+.user.yml
+
+# ---------- Airflow ----------
+airflow/logs/
+airflow/*.pid
+airflow/airflow.db
+airflow/airflow.cfg
+
+# ---------- OS / editors ----------
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
