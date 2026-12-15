@@ -8,7 +8,7 @@
 # These names are commands, not files. Without .PHONY, a file called "test"
 # in the folder would make `make test` print "up to date" and do nothing.
 .PHONY: help setup lint format test build init up down logs ps \
-        tf-init tf-validate tf-plan tf-apply tf-output
+        tf-init tf-fmt tf-validate tf-plan tf-apply tf-output
 
 # Typing plain `make` runs `help`.
 .DEFAULT_GOAL := help
@@ -41,6 +41,9 @@ test: ## run unit tests (fails with "no tests collected" until we write some)
 # -chdir runs Terraform as if you had cd'd into TF_DIR (the plan file lands there too).
 tf-init: ## terraform init      (bootstrap: make tf-init TF_DIR=terraform/bootstrap)
 	terraform -chdir=$(TF_DIR) init
+
+tf-fmt: ## auto-format the .tf/.tfvars files in TF_DIR (shows what changed)
+	terraform -chdir=$(TF_DIR) fmt -diff
 
 tf-validate: ## check formatting + syntax (no AWS calls)
 	terraform -chdir=$(TF_DIR) fmt -check

@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (git-ignored) and fill in:
+#   cp terraform.tfvars.example terraform.tfvars
+
+owner       = "taiye"        # same handle as in bootstrap
+aws_profile = "cdebite"      # personal-account ADMIN profile (Terraform only)
+aws_region  = "eu-north-1"
+environment = "prod"

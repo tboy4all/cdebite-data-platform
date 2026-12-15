@@ -37,7 +37,7 @@ x-airflow-common: &airflow-common
     # AWS: read your host's ~/.aws (mounted read-only below). No keys in env vars.
     # Default profile = your personal (platform) account. The ingestion code
     # explicitly uses SOURCE_AWS_PROFILE (from .env) for reads from the course account.
-    AWS_PROFILE: ${PLATFORM_AWS_PROFILE:-cdebite}
+    AWS_PROFILE: ${PLATFORM_AWS_PROFILE:-cdebite-pipeline}
     AWS_DEFAULT_REGION: eu-north-1 # platform (personal) account region
     SOURCE_AWS_REGION: eu-central-1 # course account: source bucket + Supabase SSM live here
     AWS_SHARED_CREDENTIALS_FILE: /home/airflow/.aws/credentials
