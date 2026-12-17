@@ -12,7 +12,7 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.0"
     }
-    
+
     # Official Snowflake provider (moved from Snowflake-Labs to snowflakedb in v1+).
     # "~> 2.0" = any 2.x, never 3.0. The exact version gets pinned in .terraform.lock.hcl.
     snowflake = {
