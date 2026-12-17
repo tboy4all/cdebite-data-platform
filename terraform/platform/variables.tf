@@ -41,3 +41,28 @@ variable "raw_noncurrent_version_days" {
   type        = number
   default     = 30
 }
+
+# --- Snowflake connection -------------------------------------------------
+# Account identifier = <org>-<account>. These aren't secrets (they're in your URL),
+# so defaults are fine. The private key is the secret, and it never enters TF code.
+variable "snowflake_organization_name" {
+  type    = string
+  default = "KRARFNF"
+}
+
+variable "snowflake_account_name" {
+  type    = string
+  default = "MT35653"
+}
+
+# The service user Terraform logs in as (created by hand in the worksheet).
+variable "snowflake_user" {
+  type    = string
+  default = "TERRAFORM_SVC"
+}
+
+# Path on YOUR machine to the private key. Only the path is stored, not the key itself.
+variable "snowflake_private_key_path" {
+  type    = string
+  default = "~/.secrets/snowflake/terraform_rsa_key.p8"
+}
