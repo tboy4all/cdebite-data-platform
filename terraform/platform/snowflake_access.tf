@@ -115,3 +115,56 @@ resource "snowflake_grant_privileges_to_account_role" "future_select" {
     }
   }
 }
+
+# --- 6. Pipeline service users: one per job, one role each ------------------
+# TYPE = SERVICE (snowflake_service_user): no password and no MFA possible,
+# key-pair login only. That's the right type for machines.
+locals {
+  pipeline_users = {
+    LOADER_SVC = { role = "LOADER", pub_key = "~/.secrets/snowflake/loader_rsa_key.pub", comment = "Airflow ingestion (COPY INTO RAW)." }
+    DBT_SVC    = { role = "TRANSFORMER", pub_key = "~/.secrets/snowflake/dbt_rsa_key.pub", comment = "Airflow dbt runs." }
+  }
+
+  # Snowflake wants only the base64 body of the public key, without the
+  # "-----BEGIN/END PUBLIC KEY-----" lines and without newlines. This keeps every
+  # line except the header/footer and joins them into one string.
+  pipeline_pub_keys = {
+    for user, cfg in local.pipeline_users :
+    user => join("", [
+      for line in split("\n", trimspace(file(pathexpand(cfg.pub_key)))) :
+      line if !startswith(line, "-----")
+    ])
+  }
+}
+
+# Users are created by SECURITYADMIN (it inherits USERADMIN).
+resource "snowflake_service_user" "pipeline" {
+  provider = snowflake.security
+  for_each = local.pipeline_users
+
+  name    = each.key
+  comment = each.value.comment
+
+  # Public key only. It isn't secret, so it's fine in Terraform state.
+  # The private key never passes through Terraform.
+  rsa_public_key = local.pipeline_pub_keys[each.key]
+
+  # Defaults let connections work without USE ROLE / USE WAREHOUSE.
+  # A default role does nothing unless the role is also GRANTED (below).
+  default_role      = snowflake_account_role.this[each.value.role].name
+  default_warehouse = snowflake_warehouse.main.name
+
+  # New Snowflake users default to "secondary roles = ALL", which turns on every
+  # granted role at the same time. Each user has only one role, but setting NONE
+  # makes "one user = one role" explicit.
+  default_secondary_roles_option = "NONE"
+}
+
+# The grant that actually gives each user its role.
+resource "snowflake_grant_account_role" "pipeline_user" {
+  provider = snowflake.security
+  for_each = local.pipeline_users
+
+  role_name = snowflake_account_role.this[each.value.role].name
+  user_name = snowflake_service_user.pipeline[each.key].name
+}
