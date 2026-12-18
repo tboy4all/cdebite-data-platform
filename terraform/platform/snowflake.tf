@@ -42,3 +42,36 @@ resource "snowflake_database" "cdebite" {
 }
 
 
+# --- Schemas (layers of the warehouse) --------------------------------------
+# One map = one place to see every layer. Key = schema name, value = comment.
+locals {
+  snowflake_schemas = {
+    RAW          = "Landing zone: COPY INTO from the S3 stage. Written only by LOADER."
+    STAGING      = "dbt staging: one cleaned model per source table (renames, types, dedup)."
+    INTERMEDIATE = "dbt intermediate: joins and business logic between staging and marts."
+    MARTS        = "dbt marts: facts and dimensions for reporting. Read by REPORTER."
+    SNAPSHOTS    = "dbt snapshots: SCD2 history, e.g. couriers."
+  }
+}
+
+# for_each creates one schema per map entry.
+# Why for_each and not count? count tracks items by position (0,1,2...), so
+# removing STAGING would shift every schema after it and Terraform would try to
+# destroy and recreate them. for_each tracks items by key:
+# snowflake_schema.this["MARTS"] stays MARTS no matter what else changes.
+resource "snowflake_schema" "this" {
+  for_each = local.snowflake_schemas
+
+  # Using the resource reference (not the string "CDEBITE") tells Terraform
+  # the database must exist first. That's an implicit dependency.
+  database = snowflake_database.cdebite.name
+  name     = each.key
+  comment  = each.value
+
+  # Managed access: only the schema owner or a role with MANAGE GRANTS
+  # (SECURITYADMIN) can grant access to objects inside the schema. Without it,
+  # TRANSFORMER, which will own the tables dbt builds, could run
+  # "GRANT SELECT ... TO ROLE <anyone>" and get around our access design.
+  # String, not bool, in provider v2 (same reason as auto_resume).
+  with_managed_access = "true"
+}
