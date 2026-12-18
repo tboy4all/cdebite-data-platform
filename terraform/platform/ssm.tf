@@ -27,9 +27,22 @@ resource "aws_ssm_parameter" "google_service_account" {
   }
 }
 
+# One SecureString per Snowflake service user. Each user has its own key, so
+# each key can be rotated on its own (the reason we chose two users).
+# Key of the map = short name used in the parameter path.
+locals {
+  snowflake_key_params = {
+    loader = "PKCS#8 private key for Snowflake user LOADER_SVC (ingestion, role LOADER)."
+    dbt    = "PKCS#8 private key for Snowflake user DBT_SVC (dbt, role TRANSFORMER)."
+  }
+}
+
 resource "aws_ssm_parameter" "snowflake_private_key" {
-  name        = "${local.ssm_prefix}/snowflake/private_key"
-  description = "PEM private key for the Snowflake pipeline user (key-pair auth)."
+  for_each = local.snowflake_key_params
+
+  # -> /cdebite/taiye/snowflake/loader_private_key and .../dbt_private_key
+  name        = "${local.ssm_prefix}/snowflake/${each.key}_private_key"
+  description = each.value
   type        = "SecureString"
   value       = "PLACEHOLDER_set_with_cli"
 

@@ -22,6 +22,8 @@ output "ssm_parameter_names" {
   value = {
     raw_bucket             = aws_ssm_parameter.raw_bucket.name
     google_service_account = aws_ssm_parameter.google_service_account.name
-    snowflake_private_key  = aws_ssm_parameter.snowflake_private_key.name
+    # snowflake_private_key  = aws_ssm_parameter.snowflake_private_key.name
+    snowflake_loader_private_key = aws_ssm_parameter.snowflake_private_key["loader"].name
+    snowflake_dbt_private_key    = aws_ssm_parameter.snowflake_private_key["dbt"].name
   }
 }
