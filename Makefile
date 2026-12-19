@@ -24,6 +24,13 @@ help: ## show available commands
 setup: ## create .venv with main + dev + dbt deps from uv.lock
 	uv sync --all-groups
 
+lock: ## Re-resolve dependencies into uv.lock (run after editing pyproject.toml)
+	uv lock
+
+upgrade: ## Upgrade every dependency to the newest allowed version, then install
+	uv lock --upgrade
+	uv sync --all-groups
+
 lint: ## check Python (ruff) and Terraform formatting; CI runs the same
 	uv run ruff check .
 	uv run ruff format --check .

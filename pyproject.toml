@@ -36,8 +36,10 @@ dev = [
     "pre-commit>=4.0",                 # run lint + secret checks before each commit
 ]
 dbt = [
-    "dbt-core>=1.10,<2.0",             # the dbt engine
-    "dbt-snowflake>=1.10,<2.0",        # dbt adapter for Snowflake
+    # dbt v2 (Fusion engine): one self-contained binary with built-in adapters.
+    # Snowflake connects through ADBC, so there's no separate dbt-snowflake package.
+    # Never install dbt-core alongside it: both provide a `dbt` command.
+    "dbt>=2,<3",
 ]
 
 # Build settings: lets uv install our code (ingestion/cdebite_ingestion) as a
