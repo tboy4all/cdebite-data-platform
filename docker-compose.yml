@@ -38,12 +38,11 @@ x-airflow-common: &airflow-common
     # Default profile = your personal (platform) account. The ingestion code
     # explicitly uses SOURCE_AWS_PROFILE (from .env) for reads from the course account.
     AWS_PROFILE: ${PLATFORM_AWS_PROFILE:-cdebite-pipeline}
-    AWS_DEFAULT_REGION: eu-north-1 # platform (personal) account region
+    AWS_DEFAULT_REGION: ${PLATFORM_AWS_REGION:-eu-north-1} # platform (personal) account region
     SOURCE_AWS_REGION: eu-central-1 # course account: source bucket + Supabase SSM live here
     AWS_SHARED_CREDENTIALS_FILE: /home/airflow/.aws/credentials
     AWS_CONFIG_FILE: /home/airflow/.aws/config
-    # Google service-account key, mounted read-only from outside the repo.
-    GOOGLE_APPLICATION_CREDENTIALS: /opt/secrets/google_sa.json
+
   volumes:
     # Live-mount code you edit often, so changes appear without a rebuild.
     - ./airflow/dags:/opt/airflow/dags
@@ -52,7 +51,7 @@ x-airflow-common: &airflow-common
     - ./dbt:/opt/cdebite/dbt
     # Credentials: READ-ONLY, from your home folder, never from the repo.
     - ${HOME}/.aws:/home/airflow/.aws:ro
-    - ${SECRETS_DIR}:/opt/secrets:ro
+
   # Run as YOUR host user id, so files written to ./airflow/logs are yours.
   user: '${AIRFLOW_UID:-50000}:0'
   depends_on: &airflow-common-depends-on
