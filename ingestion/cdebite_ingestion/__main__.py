@@ -1,12 +1,11 @@
-"""CLI entry point. Airflow runs:  $INGESTION_PYTHON -m cdebite_ingestion postgres ...
-Airflow passes the window in; the script never calls 'now' to decide what to load.
-That's what makes reruns and backfills reproducible."""
+"""CLI entry point. Airflow runs:  $INGESTION_PYTHON -m cdebite_ingestion <command> ...
+Airflow passes the window in; the script never calls 'now' to decide what to load."""
 
 import argparse
 import json
 from datetime import datetime
 
-from . import aws, postgres, raw
+from . import aws, postgres, raw, s3_events
 from .config import Settings
 
 
@@ -33,6 +32,33 @@ def run_postgres(args, s: Settings) -> dict:
     }
 
 
+def run_s3(args, s: Settings) -> dict:
+    day = datetime.fromisoformat(args.start).date()
+    src_s3 = aws.client("s3", s.source_profile, s.source_region)
+    table = s3_events.extract_day(src_s3, s.source_bucket, args.dataset, day)
+    if table is None:
+        if not args.allow_missing:
+            # Missing data inside the expected range = upstream problem -> fail loudly, Airflow alerts.
+            raise FileNotFoundError(f"No source files for {args.dataset} on {day}")
+        return {
+            "dataset": args.dataset,
+            "rows": 0,
+            "key": None,
+            "note": "no source files (allowed)",
+        }
+    table = raw.add_load_metadata(
+        table, source=f"s3.{args.dataset}", run_id=args.run_id
+    )
+    key = raw.raw_key("s3", args.dataset, day)
+    raw.write_parquet(
+        table,
+        aws.client("s3", s.platform_profile, s.platform_region),
+        s.raw_bucket,
+        key,
+    )
+    return {"dataset": args.dataset, "rows": table.num_rows, "key": key}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cdebite_ingestion")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -45,10 +71,25 @@ def main() -> None:
     pg.add_argument("--end", required=True)
     pg.add_argument("--run-id", required=True)
     pg.add_argument("--initial-load", action="store_true")
+    pg.set_defaults(func=run_postgres)
+
+    s3 = sub.add_parser("s3", help="copy one day of a source Parquet dataset")
+    s3.add_argument("--dataset", required=True, choices=s3_events.DATASETS)
+    s3.add_argument(
+        "--start", required=True, help="interval start; only its DATE is used"
+    )
+    s3.add_argument("--run-id", required=True)
+    s3.add_argument(
+        "--allow-missing",
+        action="store_true",
+        help="succeed with 0 rows if the day has no source files",
+    )
+    s3.set_defaults(func=run_s3)
 
     args = parser.parse_args()
-    result = run_postgres(args, Settings.from_env())
-    print(json.dumps(result))  # one JSON line: easy to read in Airflow logs
+    print(
+        json.dumps(args.func(args, Settings.from_env()))
+    )  # one JSON line for Airflow logs
 
 
 if __name__ == "__main__":
