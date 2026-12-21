@@ -20,7 +20,11 @@ def client(service: str, profile: str, region: str):
     return _session(profile, region).client(service, config=_BOTO_CONFIG)
 
 
-def get_json_secret(name: str, profile: str, region: str) -> dict:
-    """Read a SecureString SSM parameter holding JSON. The value is never logged."""
+def get_secret(name: str, profile: str, region: str) -> str:
+    """Read a SecureString SSM parameter. The value is never logged."""
     resp = client("ssm", profile, region).get_parameter(Name=name, WithDecryption=True)
-    return json.loads(resp["Parameter"]["Value"])
+    return resp["Parameter"]["Value"]
+
+
+def get_json_secret(name: str, profile: str, region: str) -> dict:
+    return json.loads(get_secret(name, profile, region))

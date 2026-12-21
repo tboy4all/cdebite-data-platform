@@ -24,6 +24,11 @@ class Settings:
     raw_bucket: str
     supabase_ssm_param: str
     ssm_prefix: str
+    snowflake_account: str
+    snowflake_warehouse: str
+    snowflake_database: str
+    snowflake_loader_user: str
+    snowflake_loader_role: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -36,4 +41,9 @@ class Settings:
             raw_bucket=_env("RAW_BUCKET"),
             supabase_ssm_param=_env("SUPABASE_SSM_PARAM"),
             ssm_prefix=_env("SSM_PREFIX"),
+            snowflake_account=_env("SNOWFLAKE_ACCOUNT"),
+            snowflake_warehouse=_env("SNOWFLAKE_WAREHOUSE"),
+            snowflake_database=_env("SNOWFLAKE_DATABASE"),
+            snowflake_loader_user=_env("SNOWFLAKE_LOADER_USER"),
+            snowflake_loader_role=_env("SNOWFLAKE_LOADER_ROLE"),
         )

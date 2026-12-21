@@ -26,8 +26,12 @@ def add_load_metadata(table: pa.Table, source: str, run_id: str) -> pa.Table:
 
 
 def write_parquet(table: pa.Table, s3_client, bucket: str, key: str) -> None:
-    """Serialize to Parquet in memory (files are small) and upload in one PUT.
-    We write even when there are 0 rows, so a retry also overwrites stale output."""
+    """0 rows -> DELETE the key instead of writing an empty file (empty Parquet has no
+    usable column types). Deleting also removes output from an earlier attempt, so a
+    rerun that now finds nothing leaves the same state as a first run: idempotent."""
+    if table.num_rows == 0:
+        s3_client.delete_object(Bucket=bucket, Key=key)
+        return
     buf = io.BytesIO()
     pq.write_table(table, buf, compression="snappy")
     s3_client.put_object(Bucket=bucket, Key=key, Body=buf.getvalue())

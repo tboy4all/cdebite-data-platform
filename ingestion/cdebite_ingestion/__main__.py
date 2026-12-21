@@ -5,7 +5,7 @@ import argparse
 import json
 from datetime import datetime
 
-from . import aws, postgres, raw, s3_events, sheets
+from . import aws, postgres, raw, s3_events, sheets, snowflake_loader
 from .config import Settings
 
 
@@ -79,6 +79,19 @@ def run_sheets(args, s: Settings) -> dict:
     return {"sheet": args.sheet, "rows": table.num_rows, "key": key}
 
 
+def run_load(args, s: Settings) -> dict:
+    pem = aws.get_secret(
+        f"{s.ssm_prefix}/snowflake/loader_private_key",
+        s.platform_profile,
+        s.platform_region,
+    )
+    key = raw.raw_key(
+        args.system, args.dataset, datetime.fromisoformat(args.start).date()
+    )
+    with snowflake_loader.connect(s, pem, args.run_id) as conn:
+        return snowflake_loader.load_file(conn, args.system, args.dataset, key)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cdebite_ingestion")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -113,6 +126,17 @@ def main() -> None:
     )
     sh.add_argument("--run-id", required=True)
     sh.set_defaults(func=run_sheets)
+
+    ld = sub.add_parser(
+        "load", help="COPY one raw file into Snowflake RAW (idempotent)"
+    )
+    ld.add_argument("--system", required=True, choices=["postgres", "s3", "sheets"])
+    ld.add_argument("--dataset", required=True)
+    ld.add_argument(
+        "--start", required=True, help="interval start; its DATE selects the file"
+    )
+    ld.add_argument("--run-id", required=True)
+    ld.set_defaults(func=run_load)
 
     args = parser.parse_args()
     print(
