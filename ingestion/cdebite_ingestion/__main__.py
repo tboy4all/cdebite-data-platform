@@ -5,7 +5,7 @@ import argparse
 import json
 from datetime import datetime
 
-from . import aws, postgres, raw, s3_events
+from . import aws, postgres, raw, s3_events, sheets
 from .config import Settings
 
 
@@ -59,6 +59,26 @@ def run_s3(args, s: Settings) -> dict:
     return {"dataset": args.dataset, "rows": table.num_rows, "key": key}
 
 
+def run_sheets(args, s: Settings) -> dict:
+    sa_info = aws.get_json_secret(
+        f"{s.ssm_prefix}/google/service_account_json",
+        s.platform_profile,
+        s.platform_region,
+    )
+    table = sheets.extract(sa_info, args.sheet)
+    table = raw.add_load_metadata(
+        table, source=f"sheets.{args.sheet}", run_id=args.run_id
+    )
+    key = raw.raw_key("sheets", args.sheet, datetime.fromisoformat(args.start).date())
+    raw.write_parquet(
+        table,
+        aws.client("s3", s.platform_profile, s.platform_region),
+        s.raw_bucket,
+        key,
+    )
+    return {"sheet": args.sheet, "rows": table.num_rows, "key": key}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cdebite_ingestion")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -85,6 +105,14 @@ def main() -> None:
         help="succeed with 0 rows if the day has no source files",
     )
     s3.set_defaults(func=run_s3)
+
+    sh = sub.add_parser("sheets", help="full load of one Google Sheet")
+    sh.add_argument("--sheet", required=True, choices=sorted(sheets.SHEETS))
+    sh.add_argument(
+        "--start", required=True, help="interval start; its DATE goes in the raw key"
+    )
+    sh.add_argument("--run-id", required=True)
+    sh.set_defaults(func=run_sheets)
 
     args = parser.parse_args()
     print(
