@@ -8,9 +8,8 @@ from psycopg import sql
 from psycopg.types.string import TextLoader
 
 SCHEMA = "cde_capstone_project"
-LOOKBACK = timedelta(
-    hours=1
-)  # re-read the hour before the window: catches late commits
+# Re-read the hour before the window: catches late commits.
+LOOKBACK = timedelta(hours=1)
 
 # Table -> column that tells us a row changed. None = no such column -> full load.
 TABLES: dict[str, str | None] = {
@@ -20,6 +19,17 @@ TABLES: dict[str, str | None] = {
     "restaurants": "updated_at",
     "order_items": "created_at",  # assumption: line items never change after creation
     "couriers": None,  # no updated_at -> full load + dbt snapshot for history
+}
+
+# NEW (1 of 2): Postgres type OID -> fixed Arrow type, so every day's file has
+# the SAME schema. Any type not listed here is stored as a string.
+PG_TO_ARROW = {
+    16: pa.bool_(),  # boolean
+    21: pa.int64(),  # smallint
+    23: pa.int64(),  # integer
+    20: pa.int64(),  # bigint
+    1700: pa.decimal128(38, 9),  # numeric
+    1184: pa.timestamp("us", tz="UTC"),  # timestamp with time zone
 }
 
 
@@ -45,8 +55,8 @@ def extract(
     end: datetime,
     initial_load: bool,
 ) -> pa.Table:
-    """Rows changed in [start - LOOKBACK, end). Upper bound is EXCLUSIVE (<) so
-    consecutive windows never overlap on the boundary itself."""
+    """Rows changed in [start - LOOKBACK, end). The upper bound is EXCLUSIVE (<), so
+    a row exactly on the boundary belongs to the next window."""
     col = TABLES[table]
     query = sql.SQL("SELECT * FROM {}").format(sql.Identifier(SCHEMA, table))
     params: dict = {}
@@ -59,10 +69,18 @@ def extract(
             params["start"] = start - LOOKBACK
         query += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions)
 
+    # NEW (2 of 2): take each column's type from Postgres, not from the values.
     with conn.cursor() as cur:
-        cur.execute(
-            query, params
-        )  # values passed as parameters: never string-formatted SQL
-        names = [d.name for d in cur.description]
+        # Values are passed as parameters: never string-formatted SQL.
+        cur.execute(query, params)
+        columns = [
+            (d.name, PG_TO_ARROW.get(d.type_code, pa.string())) for d in cur.description
+        ]
         rows = cur.fetchall()
-    return pa.table({name: [r[i] for r in rows] for i, name in enumerate(names)})
+
+    return pa.table(
+        {
+            name: pa.array([r[i] for r in rows], type=arrow_type)
+            for i, (name, arrow_type) in enumerate(columns)
+        }
+    )
