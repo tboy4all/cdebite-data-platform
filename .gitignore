@@ -65,3 +65,6 @@ airflow/airflow.cfg
 .idea/
 .vscode/
 *.swp
+
+dbt/cdebite/target/
+dbt/cdebite/logs/

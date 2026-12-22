@@ -1,0 +1,15 @@
+name: cdebite
+version: '1.0.0'
+profile: cdebite
+
+models:
+  cdebite:
+    staging:
+      +schema: STAGING
+      +materialized: view # light cleaning, always fresh, no storage
+    intermediate:
+      +schema: INTERMEDIATE
+      +materialized: view
+    marts:
+      +schema: MARTS
+      +materialized: table # queried often, so store the result
