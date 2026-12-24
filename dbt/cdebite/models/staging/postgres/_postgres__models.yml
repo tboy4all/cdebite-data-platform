@@ -1,0 +1,133 @@
+# Docs + tests for the Postgres staging models.
+# The primary-key tests here (unique + not_null) are the proof that each
+# model's dedup works. They would fail on RAW, which holds many versions by design.
+# Relationship tests are severity: warn. Orphans are worth knowing about, but
+# they should not block the pipeline. On a 1-day load they DO warn: the source
+# holds today's final state, so rows whose updated_at moved past the window
+# are missing. Re-check after the full backfill; they should drop to ~0.
+# accepted_values tests are severity: error (the default). A new status or
+# currency means marts logic may be wrong, so the pipeline should stop.
+version: 2
+
+models:
+  - name: stg_postgres__orders
+    description: 'One row per order (newest version). All timestamps UTC, money in EUR.'
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+      - name: user_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_postgres__users')
+                field: user_id
+              config:
+                severity: warn
+      - name: restaurant_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_postgres__restaurants')
+                field: restaurant_id
+              config:
+                severity: warn
+      - name: courier_id
+        description: 'Null until a courier is assigned (e.g. cancelled early).'
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_postgres__couriers')
+                field: courier_id
+              config:
+                severity: warn
+      - name: order_status
+        description: 'Lifecycle: placed -> preparing -> picked_up -> delivered, or cancelled.'
+        data_tests:
+          - not_null
+          # Values seen 2026-12-22 (Oct 1 load). A NEW status should stop the
+          # pipeline: marts logic (delivered / cancelled) depends on this list.
+          - accepted_values:
+              arguments:
+                values:
+                  ['placed', 'preparing', 'picked_up', 'delivered', 'cancelled']
+      - name: placed_at
+        data_tests: [not_null]
+
+  - name: stg_postgres__order_items
+    description: 'One row per order line. Assumed immutable (created_at only).'
+    columns:
+      - name: order_item_id
+        data_tests: [unique, not_null]
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_postgres__orders')
+                field: order_id
+              config:
+                severity: warn
+
+  - name: stg_postgres__payments
+    description: 'One row per payment attempt (newest version).'
+    columns:
+      - name: payment_id
+        data_tests: [unique, not_null]
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_postgres__orders')
+                field: order_id
+              config:
+                severity: warn
+      - name: payment_status
+        description: 'One order can have failed attempts before a succeeded one.'
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['succeeded', 'failed']
+      - name: payment_method
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['card', 'wallet', 'bank_transfer', 'cash_on_delivery']
+      - name: currency
+        description: 'Only EUR seen. If another currency appears, revenue sums are wrong, so fail.'
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['EUR']
+
+  - name: stg_postgres__users
+    description: 'One row per user (newest version). Contains PII.'
+    columns:
+      - name: user_id
+        data_tests: [unique, not_null]
+      - name: account_status
+        description: "'deleted' = soft delete; the row (and its PII) is still here."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['active', 'suspended', 'deleted']
+
+  - name: stg_postgres__restaurants
+    description: 'One row per restaurant (newest version). is_active = false is a soft delete.'
+    columns:
+      - name: restaurant_id
+        data_tests: [unique, not_null]
+
+  - name: stg_postgres__couriers
+    description: 'One row per courier from the most recent full load.'
+    columns:
+      - name: courier_id
+        data_tests: [unique, not_null]
+      - name: vehicle_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['bicycle', 'scooter', 'motorcycle']

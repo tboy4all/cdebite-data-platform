@@ -1,0 +1,48 @@
+# Docs + tests for the S3 event staging models.
+# Accepted values come from the Oct 1 load (2026-12-22).
+version: 2
+
+models:
+  - name: stg_s3__app_events
+    description: "One row per app event. Funnel: app_opened -> restaurant_viewed -> item_added -> checkout_started -> order_placed."
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: session_id
+        data_tests: [not_null]
+      - name: event_at
+        data_tests: [not_null]
+      - name: event_name
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['app_opened', 'restaurant_viewed', 'item_added', 'checkout_started', 'order_placed']
+      - name: device_platform
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['ios', 'android', 'web']
+      - name: source_ingested_at
+        description: "The source system's ingestion time. NOT our load time (_ingested_at)."
+
+  - name: stg_s3__driver_gps_pings
+    description: "One row per courier GPS ping during a delivery."
+    columns:
+      - name: ping_id
+        data_tests: [unique, not_null]
+      - name: ping_at
+        data_tests: [not_null]
+      - name: courier_status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['delivering', 'delivered']
+      - name: courier_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_postgres__couriers')
+                field: courier_id
+              config:
+                severity: warn

@@ -1,0 +1,28 @@
+# snap_couriers: Type 2 history of couriers (SCD2), stored in CDEBITE.SNAPSHOTS.
+#
+# Why a snapshot: Postgres only keeps the CURRENT courier row. If a courier
+# moves from Porto to Lisbon, or from bicycle to motorcycle, the old value is
+# overwritten. Each time it runs, the snapshot compares today's staging rows
+# with what it stored before. When something changed it closes the old row
+# (dbt_valid_to) and opens a new one.
+#
+# Why strategy "check": couriers have no updated_at column (only created_at),
+# so dbt cannot ask "what changed since last time?". It compares the listed
+# columns instead.
+#
+# Why we read stg_postgres__couriers: that model keeps only the LATEST full
+# load, so a courier removed from the source is missing there. With
+# hard_deletes: invalidate, the snapshot then closes that courier's row.
+snapshots:
+  - name: snap_couriers
+    relation: ref('stg_postgres__couriers')
+    description: 'SCD2 history of couriers. Current row: dbt_valid_to = 2099-12-31.'
+    config:
+      schema: SNAPSHOTS
+      unique_key: courier_id
+      strategy: check
+      check_cols: [full_name, phone_number, city, vehicle_type]
+      hard_deletes: invalidate
+      # Same 2099-12-31 sentinel as the commission contracts sheet, so every
+      # SCD2 in the warehouse can be joined the same way (BETWEEN from AND to).
+      dbt_valid_to_current: "to_timestamp_ntz('2099-12-31')"

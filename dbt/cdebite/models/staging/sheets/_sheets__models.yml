@@ -1,0 +1,100 @@
+# Docs + tests for the Google Sheets staging models.
+# Sheets arrive as TEXT and every cast uses try_* (NULL instead of a crash).
+# So the not_null tests on cast columns are the real guard: a NULL there
+# means a value in a format we did not expect.
+# Relationship tests WARN: with only Oct 1 loaded, many refunds/shifts point
+# to orders/couriers outside that day. Re-check after the backfill.
+version: 2
+
+models:
+  - name: stg_sheets__courier_shifts
+    description: "One row per courier shift (UTC). Shifts may cross midnight."
+    columns:
+      - name: shift_id
+        data_tests: [unique, not_null]
+      - name: shift_start_at
+        data_tests: [not_null]
+      - name: shift_end_at
+        data_tests: [not_null]
+      - name: base_hourly_rate
+        data_tests: [not_null]
+      - name: courier_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_postgres__couriers')
+                field: courier_id
+              config:
+                severity: warn
+
+  - name: stg_sheets__marketing_campaigns
+    description: "One row per campaign/promo. target_city = 'ALL' means every city."
+    columns:
+      - name: campaign_promo_id
+        data_tests: [unique, not_null]
+      - name: promo_code
+        description: "Upper-cased; join key to stg_postgres__orders.promo_code."
+        data_tests: [unique, not_null]
+      - name: discount_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['percentage', 'fixed_amount']
+      - name: discount_value
+        data_tests: [not_null]
+      - name: start_date
+        data_tests: [not_null]
+      - name: end_date
+        data_tests: [not_null]
+
+  - name: stg_sheets__restaurant_contracts
+    description: "SCD2 commission contracts. Inclusive dates; 2099-12-31 = still valid."
+    columns:
+      - name: contract_id
+        data_tests: [unique, not_null]
+      - name: commission_rate
+        description: "0.25 = 25 % of the order subtotal."
+        data_tests: [not_null]
+      - name: effective_from
+        data_tests: [not_null]
+      - name: effective_to
+        data_tests: [not_null]
+      - name: restaurant_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_postgres__restaurants')
+                field: restaurant_id
+              config:
+                severity: warn
+
+  - name: stg_sheets__support_refunds
+    description: "One row per support ticket. order_id cleaned ('#'+UPPER -> lower)."
+    columns:
+      - name: ticket_id
+        data_tests: [unique, not_null]
+      - name: created_at
+        data_tests: [not_null]
+      - name: refund_amount
+        data_tests: [not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['approved', 'pending']
+      - name: reason
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['cold_food', 'late_delivery', 'missing_item', 'wrong_order']
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_postgres__orders')
+                field: order_id
+              config:
+                severity: warn

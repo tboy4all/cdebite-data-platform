@@ -2,14 +2,24 @@ name: cdebite
 version: '1.0.0'
 profile: cdebite
 
+vars:
+  # Date range for dim_date (inclusive)
+  date_spine_start: '2026-01-01'
+  date_spine_end: '2027-12-31'
+
+  # Business rule: deliveries taking longer than 60 minutes are late
+  late_delivery_minutes: 60
+
 models:
   cdebite:
     staging:
       +schema: STAGING
       +materialized: view # light cleaning, always fresh, no storage
+
     intermediate:
       +schema: INTERMEDIATE
       +materialized: view
+
     marts:
       +schema: MARTS
       +materialized: table # queried often, so store the result

@@ -1,0 +1,113 @@
+# Marts: tables that analysts and dashboards read (REPORTER role).
+version: 2
+
+models:
+  - name: dim_date
+    description: >
+      One row per Lisbon calendar day, with calendar attributes and the day's
+      boundaries in UTC (day_start_utc / day_end_utc). hours_in_day is 25 on
+      2026-10-25 (clocks go back).
+    columns:
+      - name: date_day
+        data_tests: [unique, not_null]
+      - name: day_start_utc
+        data_tests: [not_null]
+
+  - name: dim_users
+    description: 'One row per customer with cohort fields. No PII (name/email/phone stay in staging).'
+    columns:
+      - name: user_id
+        data_tests: [unique, not_null]
+
+  - name: dim_restaurants
+    description: 'One row per restaurant with its current contract and total one-time onboarding fees.'
+    columns:
+      - name: restaurant_id
+        data_tests: [unique, not_null]
+
+  - name: dim_couriers
+    description: >
+      SCD2 courier dimension from snap_couriers. One row per courier version.
+      First version stretched back to 1900-01-01 so historical facts can join.
+    columns:
+      - name: courier_version_id
+        data_tests: [unique, not_null]
+      - name: courier_id
+        data_tests: [not_null]
+
+  - name: fct_deliveries
+    description: >
+      One row per delivered order: stage durations (minutes), is_late
+      (> late_delivery_minutes), GPS distance/speed, point-in-time vehicle.
+    columns:
+      - name: order_id
+        description: 'Unique = the SCD2 courier join did not fan out (no overlapping versions).'
+        data_tests: [unique, not_null]
+      - name: delivery_minutes
+        data_tests: [not_null]
+      - name: vehicle_type
+        description: 'NULL = no courier version valid at delivery time.'
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
+
+  - name: fct_sessions
+    description: 'One row per app session with funnel step flags, funnel_depth (1-5) and has_matching_order.'
+    columns:
+      - name: session_id
+        data_tests: [unique, not_null]
+      - name: funnel_depth
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3, 4, 5]
+
+  - name: fct_promo_redemptions
+    description: 'One row per order with a promo code, checked against campaign rules (dates, city, minimum, discount amount).'
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+      - name: is_known_campaign
+        description: 'FALSE = promo code not in the campaigns sheet.'
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [true]
+              config:
+                severity: warn
+
+  - name: fct_courier_shifts
+    description: 'One row per scheduled shift: base pay, in-shift deliveries, utilisation, idle flag. Filter on is_fully_loaded.'
+    columns:
+      - name: shift_id
+        data_tests: [unique, not_null]
+
+  - name: fct_orders
+    description: >
+      One row per order with order-level profitability. contribution_margin =
+      commission + delivery fee - discount - courier cost - approved refunds.
+      Revenue/cost count only for delivered orders. Times: *_at = UTC,
+      order_date / order_hour = Lisbon.
+    columns:
+      - name: order_id
+        description: 'Primary key. Unique = no fan-out from any join.'
+        data_tests: [unique, not_null]
+      - name: order_date
+        description: 'Lisbon calendar date the order was placed.'
+        data_tests: [not_null]
+      - name: commission_rate
+        description: 'Rate from the contract valid on order_date. NULL = no contract found.'
+        data_tests:
+          # `where` limits the test to rows where a NULL is a real problem
+          - not_null:
+              config:
+                where: 'is_delivered'
+                severity: warn
+      - name: courier_cost
+        description: 'City-day pool: shift base pay / delivered orders + avg peak bonus. NULL = Lisbon day not fully loaded yet (filled next run), no shifts in that city-day, or restaurant not found.'
+        data_tests:
+          - not_null:
+              config:
+                where: 'is_delivered'
+                severity: warn

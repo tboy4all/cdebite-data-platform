@@ -1,0 +1,69 @@
+# Sources = the RAW tables that our loader (not dbt) creates.
+# dbt only reads them. Declaring them gives us:
+#   1. source('postgres', 'orders') instead of hard-coded table names
+#   2. lineage in the docs graph (RAW -> staging -> marts)
+#   3. freshness checks (did the pipeline load anything recently?)
+version: 2
+
+sources:
+  # ---------- Supabase Postgres (6 tables) ----------
+  - name: postgres
+    description: 'Supabase OLTP tables, loaded by Airflow to RAW as POSTGRES_<TABLE>.'
+    database: '{{ target.database }}'
+    schema: RAW
+    config:
+      # Our metadata column, set at extract time. It measures *pipeline* freshness.
+      loaded_at_field: _ingested_at
+      freshness:
+        warn_after: { count: 30, period: hour }
+        error_after: { count: 48, period: hour }
+    tables:
+      - name: users
+        identifier: POSTGRES_USERS
+      - name: restaurants
+        identifier: POSTGRES_RESTAURANTS
+      - name: orders
+        identifier: POSTGRES_ORDERS
+      - name: order_items
+        identifier: POSTGRES_ORDER_ITEMS
+      - name: payments
+        identifier: POSTGRES_PAYMENTS
+      - name: couriers
+        identifier: POSTGRES_COURIERS
+        description: 'Full reload every day; history is kept by the dbt snapshot.'
+
+  # ---------- S3 Parquet event streams (2 tables) ----------
+  - name: s3
+    description: 'App events and courier GPS pings from the course S3 bucket.'
+    database: '{{ target.database }}'
+    schema: RAW
+    config:
+      loaded_at_field: _ingested_at
+      freshness:
+        warn_after: { count: 30, period: hour }
+        error_after: { count: 48, period: hour }
+    tables:
+      - name: app_events
+        identifier: S3_APP_EVENTS
+      - name: driver_gps_pings
+        identifier: S3_DRIVER_GPS_PINGS
+
+  # ---------- Google Sheets (4 tables, all columns TEXT) ----------
+  - name: sheets
+    description: 'Static business sheets, fully reloaded every run. Every column arrives as a string.'
+    database: '{{ target.database }}'
+    schema: RAW
+    config:
+      loaded_at_field: _ingested_at
+      freshness:
+        warn_after: { count: 30, period: hour }
+        error_after: { count: 48, period: hour }
+    tables:
+      - name: courier_shifts_incentives
+        identifier: SHEETS_COURIER_SHIFTS_INCENTIVES
+      - name: marketing_campaigns_promos
+        identifier: SHEETS_MARKETING_CAMPAIGNS_PROMOS
+      - name: restaurant_commission_contracts
+        identifier: SHEETS_RESTAURANT_COMMISSION_CONTRACTS
+      - name: support_refunds_disputes
+        identifier: SHEETS_SUPPORT_REFUNDS_DISPUTES

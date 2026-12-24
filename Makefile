@@ -7,8 +7,9 @@
 
 # These names are commands, not files. Without .PHONY, a file called "test"
 # in the folder would make `make test` print "up to date" and do nothing.
-.PHONY: help setup lint format test build init up down logs ps \
-        tf-init tf-fmt tf-validate tf-plan tf-apply tf-output
+.PHONY: help setup lock upgrade lint format test build init up down logs ps \
+        tf-init tf-fmt tf-validate tf-plan tf-apply tf-output \
+        dbt dbt-debug dbt-freshness dbt-build
 
 # Typing plain `make` runs `help`.
 .DEFAULT_GOAL := help
@@ -18,7 +19,7 @@
 TF_DIR ?= terraform/platform
 
 help: ## show available commands
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
 
 # ---------- Python (uv) ----------
 setup: ## create .venv with main + dev + dbt deps from uv.lock
@@ -64,6 +65,32 @@ tf-apply: ## apply EXACTLY the saved tfplan (run tf-plan first)
 
 tf-output: ## print outputs (bucket names, ARNs, ...)
 	terraform -chdir=$(TF_DIR) output
+
+# ---------- dbt (local, runs as DBT_SVC) ----------
+# Where the dbt project + profiles.yml live, and where the dbt private key is.
+# Both can be overridden:  make dbt-build DBT_KEY=/other/path.p8
+DBT_DIR ?= dbt/cdebite
+DBT_KEY ?= $(HOME)/.secrets/snowflake/dbt_rsa_key.p8
+
+# Make runs recipes with /bin/sh, which has no `source`, so we use `.` instead.
+# `set -a` exports every variable that .env defines, so profiles.yml can read
+# them with env_var(). All of this runs in ONE shell, together with dbt itself.
+DBT_ENV   = set -a; . ./.env; set +a; export DBT_PRIVATE_KEY_PATH="$(DBT_KEY)";
+DBT_FLAGS = --project-dir $(DBT_DIR) --profiles-dir $(DBT_DIR)
+DBT       = $(DBT_ENV) uv run dbt
+
+dbt: ## any dbt command: make dbt CMD="ls -s staging"
+	$(DBT) $(CMD) $(DBT_FLAGS)
+
+dbt-debug: ## check the dbt connection to Snowflake
+	$(DBT) debug $(DBT_FLAGS)
+
+dbt-freshness: ## did the pipeline load every RAW table recently?
+	$(DBT) source freshness $(DBT_FLAGS)
+
+# $(if $(S),...) adds --select only when S is given.
+dbt-build: ## run + test models; one layer only: make dbt-build S=staging
+	$(DBT) build $(if $(S),--select $(S)) $(DBT_FLAGS)
 
 # ---------- Docker / Airflow ----------
 build: ## build the Airflow image

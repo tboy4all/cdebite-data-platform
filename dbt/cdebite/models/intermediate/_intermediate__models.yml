@@ -1,0 +1,63 @@
+# Intermediate models: building blocks for marts, one row per order each.
+# The unique tests on order_id are FAN-OUT guards. If any of these ever has
+# two rows for one order, the left join in fct_orders would duplicate that
+# order and inflate every sum. The test fails here first, before that happens.
+version: 2
+
+models:
+  - name: int_order_items__per_order
+    description: 'Order lines rolled up to one row per order.'
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+
+  - name: int_payments__per_order
+    description: 'Payment attempts rolled up per order; only succeeded attempts count as paid.'
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+
+  - name: int_refunds__per_order
+    description: 'Support tickets rolled up per order; approved = cost, pending = risk.'
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+
+  - name: int_orders__commission
+    description: "Commission contract valid on the order's Lisbon placement date (SCD2 join)."
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+
+  - name: int_courier_shift_days
+    description: >
+      One row per shift per Lisbon day it covers. Shifts crossing midnight are
+      clipped into day segments; segment_base_pay = segment_hours x hourly rate.
+    columns:
+      - name: shift_day_id
+        description: 'shift_id|YYYY-MM-DD. Unique = each shift appears once per day.'
+        data_tests: [unique, not_null]
+      - name: segment_hours
+        data_tests: [not_null]
+
+  - name: int_load_watermark
+    description: 'ONE row: how far the pipeline has loaded (loaded_from_utc / loaded_until_utc), from the dt= folders of orders files.'
+    columns:
+      - name: loaded_until_utc
+        data_tests: [not_null]
+
+  - name: int_gps__per_order
+    description: 'GPS pings rolled up per order: ping count, haversine distance (km), speeds. Pings with accuracy > gps_max_accuracy_m dropped.'
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+
+  - name: int_orders__courier_cost
+    description: >
+      City-day cost pool: all shift base pay in the restaurant's city on the
+      Lisbon order date (placed), shared equally by that city-day's delivered orders,
+      plus the average peak bonus. Chosen because 80% of deliveries fall outside
+      the scheduled shift (diagnostics 2026-12-22).
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
