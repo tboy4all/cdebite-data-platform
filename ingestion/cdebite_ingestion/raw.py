@@ -7,10 +7,24 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 
+class EmptyExtractError(RuntimeError):
+    """The source returned 0 rows for a day that must have data."""
+
+
 def raw_key(system: str, dataset: str, dt: date) -> str:
     """Deterministic key: built ONLY from what/which-day, never from 'now'.
     A retry of the same run writes the SAME key and overwrites -> idempotent."""
     return f"{system}/{dataset}/dt={dt.isoformat()}/{dataset}.parquet"
+
+
+def require_rows(rows: int, dataset: str, dt: date) -> None:
+    """Volume guard. Call it BEFORE write_parquet: with 0 rows, write_parquet deletes the
+    raw file and the load then deletes its rows from RAW. Failing first keeps good data."""
+    if rows == 0:
+        raise EmptyExtractError(
+            f"{dataset}: 0 rows for {dt.isoformat()}, but this day must have data. "
+            "Nothing was written. Check the source."
+        )
 
 
 def add_load_metadata(table: pa.Table, source: str, run_id: str) -> pa.Table:

@@ -5,7 +5,7 @@ import argparse
 import json
 from datetime import datetime
 
-from . import aws, postgres, raw, s3_events, sheets, snowflake_loader
+from . import aws, postgres, raw, s3_events, sheets, slack, snowflake_loader
 from .config import Settings
 
 
@@ -14,6 +14,10 @@ def run_postgres(args, s: Settings) -> dict:
     start, end = datetime.fromisoformat(args.start), datetime.fromisoformat(args.end)
     with postgres.connect(creds) as conn:
         table = postgres.extract(conn, args.table, start, end, args.initial_load)
+    # Count the day's own rows, and stop BEFORE writing if there must be some.
+    window_rows = postgres.rows_in_window(table, args.table, start)
+    if args.require_rows:
+        raw.require_rows(window_rows, f"postgres.{args.table}", start.date())
     table = raw.add_load_metadata(
         table, source=f"postgres.{args.table}", run_id=args.run_id
     )
@@ -27,6 +31,7 @@ def run_postgres(args, s: Settings) -> dict:
     return {
         "table": args.table,
         "rows": table.num_rows,
+        "rows_in_window": window_rows,
         "key": key,
         "initial_load": args.initial_load,
     }
@@ -46,6 +51,9 @@ def run_s3(args, s: Settings) -> dict:
             "key": None,
             "note": "no source files (allowed)",
         }
+    if not args.allow_missing:
+        # The files exist but could still be empty: that is just as wrong as no files.
+        raw.require_rows(table.num_rows, f"s3.{args.dataset}", day)
     table = raw.add_load_metadata(
         table, source=f"s3.{args.dataset}", run_id=args.run_id
     )
@@ -65,11 +73,14 @@ def run_sheets(args, s: Settings) -> dict:
         s.platform_profile,
         s.platform_region,
     )
+    day = datetime.fromisoformat(args.start).date()
     table = sheets.extract(sa_info, args.sheet)
+    # A full load of a reference sheet is never legitimately empty, so no flag is needed.
+    raw.require_rows(table.num_rows, f"sheets.{args.sheet}", day)
     table = raw.add_load_metadata(
         table, source=f"sheets.{args.sheet}", run_id=args.run_id
     )
-    key = raw.raw_key("sheets", args.sheet, datetime.fromisoformat(args.start).date())
+    key = raw.raw_key("sheets", args.sheet, day)
     raw.write_parquet(
         table,
         aws.client("s3", s.platform_profile, s.platform_region),
@@ -92,6 +103,14 @@ def run_load(args, s: Settings) -> dict:
         return snowflake_loader.load_file(conn, args.system, args.dataset, key)
 
 
+def run_notify(args, s: Settings) -> dict:
+    url = aws.get_secret(
+        f"{s.ssm_prefix}/slack/webhook_url", s.platform_profile, s.platform_region
+    )
+    slack.send(url.strip(), args.text)
+    return {"slack": "sent"}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cdebite_ingestion")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -104,6 +123,11 @@ def main() -> None:
     pg.add_argument("--end", required=True)
     pg.add_argument("--run-id", required=True)
     pg.add_argument("--initial-load", action="store_true")
+    pg.add_argument(
+        "--require-rows",
+        action="store_true",
+        help="fail, writing nothing, if the window itself has 0 rows",
+    )
     pg.set_defaults(func=run_postgres)
 
     s3 = sub.add_parser("s3", help="copy one day of a source Parquet dataset")
@@ -137,6 +161,10 @@ def main() -> None:
     )
     ld.add_argument("--run-id", required=True)
     ld.set_defaults(func=run_load)
+
+    nt = sub.add_parser("notify", help="send one message to the Slack alert channel")
+    nt.add_argument("--text", required=True)
+    nt.set_defaults(func=run_notify)
 
     args = parser.parse_args()
     print(

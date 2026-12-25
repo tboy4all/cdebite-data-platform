@@ -10,7 +10,7 @@
 .PHONY: help setup lock upgrade lint format test build init up down logs ps \
         tf-init tf-fmt tf-validate tf-plan tf-apply tf-output \
         dbt dbt-debug dbt-freshness dbt-build \
-        dag-dbt-debug dag-test
+        dag-dbt-debug dag-test source-check slack-test alert-test
 
 # Typing plain `make` runs `help`.
 .DEFAULT_GOAL := help
@@ -48,24 +48,29 @@ test: ## run unit tests (fails with "no tests collected" until we write some)
 
 # ---------- Terraform ----------
 # -chdir runs Terraform as if you had cd'd into TF_DIR (the plan file lands there too).
+# `env -u NAME cmd` runs cmd WITHOUT the variable NAME. SNOWFLAKE_ACCOUNT is meant for
+# dbt and the loader. The Terraform provider takes its account from providers.tf, so it
+# ignores this variable and warns about it. Your terminal and .env are not changed.
+TF = env -u SNOWFLAKE_ACCOUNT terraform -chdir=$(TF_DIR)
+
 tf-init: ## terraform init      (bootstrap: make tf-init TF_DIR=terraform/bootstrap)
-	terraform -chdir=$(TF_DIR) init
+	$(TF) init
 
 tf-fmt: ## auto-format the .tf/.tfvars files in TF_DIR (shows what changed)
-	terraform -chdir=$(TF_DIR) fmt -diff
+	$(TF) fmt -diff
 
 tf-validate: ## check formatting + syntax (no AWS calls)
-	terraform -chdir=$(TF_DIR) fmt -check
-	terraform -chdir=$(TF_DIR) validate
+	$(TF) fmt -check
+	$(TF) validate
 
 tf-plan: ## preview changes and save them to tfplan
-	terraform -chdir=$(TF_DIR) plan -out=tfplan
+	$(TF) plan -out=tfplan
 
 tf-apply: ## apply EXACTLY the saved tfplan (run tf-plan first)
-	terraform -chdir=$(TF_DIR) apply tfplan
+	$(TF) apply tfplan
 
 tf-output: ## print outputs (bucket names, ARNs, ...)
-	terraform -chdir=$(TF_DIR) output
+	$(TF) output
 
 # ---------- dbt (local, runs as DBT_SVC) ----------
 # Where the dbt project + profiles.yml live, and where the dbt private key is.
@@ -124,3 +129,15 @@ dag-dbt-debug: ## check dbt inside the Airflow container (key from SSM)
 
 dag-test: ## run the whole DAG once, for real: make dag-test DAY=2026-10-02
 	docker compose exec airflow-scheduler airflow dags test cdebite_pipeline $(DAY)
+
+# "$$" is how a Makefile writes one "$": the CONTAINER's shell must expand the variable.
+# -T turns off the terminal, so the script can be piped in from your laptop.
+source-check: ## which days have data in each Postgres table? (read-only)
+	docker compose exec -T airflow-scheduler bash -c '"$$INGESTION_PYTHON" -' < scripts/check_source_days.py
+
+slack-test: ## send one test message to Slack (checks SSM + webhook)
+	docker compose exec airflow-scheduler bash -c '"$$INGESTION_PYTHON" -m cdebite_ingestion notify --text "CDEBite: test message"'
+
+alert-test: ## trigger a DAG that fails on purpose (checks the real alert path)
+	docker compose exec airflow-scheduler airflow dags unpause cdebite_alert_test
+	docker compose exec airflow-scheduler airflow dags trigger cdebite_alert_test

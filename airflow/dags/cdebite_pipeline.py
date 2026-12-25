@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from airflow.sdk import dag, task
 from airflow.timetables.interval import CronDataIntervalTimetable
+from cdebite_alerts import notify_slack_failure  # airflow/plugins/cdebite_alerts.py
 
 PG_TABLES = ["orders", "payments", "users", "restaurants", "order_items", "couriers"]
 S3_DATASETS = ["app_events", "driver_gps_pings"]
@@ -24,6 +25,12 @@ START = datetime(2026, 10, 1, tzinfo=timezone.utc)
 END = datetime(2026, 11, 12, tzinfo=timezone.utc)
 EVENTS_LAST_DAY = date(2026, 10, 31)
 
+# 0-row guard. These tables get new rows every trading day, so an empty day means something
+# broke. users and restaurants are NOT here: a day without changes is normal for them.
+DAILY_TABLES = {"orders", "payments", "order_items"}
+# Reloaded in full every day, so never legitimately empty, whatever the date.
+FULL_LOAD_TABLES = {"couriers"}
+
 CLI = '"$INGESTION_PYTHON" -m cdebite_ingestion'
 # Fetches the Snowflake key from SSM, runs dbt, deletes the key. See dbt/run_dbt.sh.
 DBT = "bash /opt/cdebite/dbt/run_dbt.sh"
@@ -32,6 +39,8 @@ default_args = {
     "retries": 2,  # transient failures (DNS, throttling) heal themselves
     "retry_delay": timedelta(minutes=1),
     "retry_exponential_backoff": True,  # 1 min, then ~2 min: give the outage time to pass
+    # Runs only when a task has used up ALL its retries, so self-healed blips stay quiet.
+    "on_failure_callback": notify_slack_failure,
 }
 
 
@@ -65,6 +74,11 @@ def cdebite_pipeline():
         )
         if start == START:
             cmd += " --initial-load"
+        must_have_rows = table in FULL_LOAD_TABLES or (
+            table in DAILY_TABLES and start.date() <= EVENTS_LAST_DAY
+        )
+        if must_have_rows:
+            cmd += " --require-rows"
         return cmd
 
     @task.bash

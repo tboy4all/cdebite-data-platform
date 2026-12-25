@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import psycopg
 import pyarrow as pa
+import pyarrow.compute as pc
 from psycopg import sql
 from psycopg.types.string import TextLoader
 
@@ -21,8 +22,8 @@ TABLES: dict[str, str | None] = {
     "couriers": None,  # no updated_at -> full load + dbt snapshot for history
 }
 
-# NEW (1 of 2): Postgres type OID -> fixed Arrow type, so every day's file has
-# the SAME schema. Any type not listed here is stored as a string.
+# Postgres type OID -> fixed Arrow type, so every day's file has the SAME schema.
+# Any type not listed here is stored as a string.
 PG_TO_ARROW = {
     16: pa.bool_(),  # boolean
     21: pa.int64(),  # smallint
@@ -69,7 +70,7 @@ def extract(
             params["start"] = start - LOOKBACK
         query += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions)
 
-    # NEW (2 of 2): take each column's type from Postgres, not from the values.
+    # Take each column's type from Postgres, not from the values.
     with conn.cursor() as cur:
         # Values are passed as parameters: never string-formatted SQL.
         cur.execute(query, params)
@@ -84,3 +85,15 @@ def extract(
             for i, (name, arrow_type) in enumerate(columns)
         }
     )
+
+
+def rows_in_window(data: pa.Table, table: str, start: datetime) -> int:
+    """How many extracted rows belong to the day itself. extract() also returns rows from
+    the LOOKBACK hour (or all history on the first run), and those could hide an empty day."""
+    col = TABLES[table]
+    if col is None:  # full load: every row counts
+        return data.num_rows
+    start_value = pa.scalar(start, type=data.schema.field(col).type)
+    in_window = pc.greater_equal(data[col], start_value)
+    # Summing True/False counts the Trues. The sum of an empty column is None -> 0.
+    return pc.sum(in_window).as_py() or 0

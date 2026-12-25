@@ -27,6 +27,18 @@ resource "aws_ssm_parameter" "google_service_account" {
   }
 }
 
+# Anyone who has this URL can post to our Slack channel, so it is a secret.
+resource "aws_ssm_parameter" "slack_webhook" {
+  name        = "${local.ssm_prefix}/slack/webhook_url"
+  description = "Slack incoming webhook for pipeline failure alerts."
+  type        = "SecureString"
+  value       = "PLACEHOLDER_set_with_cli"
+
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
 # One SecureString per Snowflake service user. Each user has its own key, so
 # each key can be rotated on its own (the reason we chose two users).
 # Key of the map = short name used in the parameter path.
