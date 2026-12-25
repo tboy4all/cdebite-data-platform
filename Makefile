@@ -9,7 +9,8 @@
 # in the folder would make `make test` print "up to date" and do nothing.
 .PHONY: help setup lock upgrade lint format test build init up down logs ps \
         tf-init tf-fmt tf-validate tf-plan tf-apply tf-output \
-        dbt dbt-debug dbt-freshness dbt-build
+        dbt dbt-debug dbt-freshness dbt-build \
+        dag-dbt-debug dag-test
 
 # Typing plain `make` runs `help`.
 .DEFAULT_GOAL := help
@@ -110,3 +111,16 @@ logs: ## follow logs; one service only: make logs S=airflow-scheduler
 
 ps: ## show containers and their health
 	docker compose ps
+
+# ---------- DAG tests (inside the running scheduler container) ----------
+# The date passed to dag-test. A run for this date processes the day BEFORE it,
+# so 2026-10-02 processes Oct 1.  Another day:  make dag-test DAY=2026-10-03
+DAY ?= 2026-10-02
+
+# dbt-debug (above) tests your LAPTOP's key file. This one tests the path Airflow
+# uses: pipeline AWS user -> SSM -> temporary key file -> Snowflake.
+dag-dbt-debug: ## check dbt inside the Airflow container (key from SSM)
+	docker compose exec airflow-scheduler bash /opt/cdebite/dbt/run_dbt.sh debug
+
+dag-test: ## run the whole DAG once, for real: make dag-test DAY=2026-10-02
+	docker compose exec airflow-scheduler airflow dags test cdebite_pipeline $(DAY)

@@ -1,11 +1,13 @@
-"""cdebite_pipeline: every day, for every source: extract -> raw S3 -> Snowflake RAW.
-Airflow only ORCHESTRATES. Each task runs our CLI in the isolated ingestion venv
-($INGESTION_PYTHON), so this file imports nothing heavy and parses in milliseconds."""
+"""cdebite_pipeline: every day, for every source: extract -> raw S3 -> Snowflake RAW,
+then, once ALL loads succeed: dbt source freshness -> dbt build.
+Airflow only ORCHESTRATES. Ingestion tasks run our CLI in the isolated ingestion venv
+($INGESTION_PYTHON) and dbt tasks run in the isolated dbt venv, so this file imports
+nothing heavy and parses in milliseconds."""
 
 from datetime import date, datetime, timedelta, timezone
-from airflow.timetables.interval import CronDataIntervalTimetable
 
 from airflow.sdk import dag, task
+from airflow.timetables.interval import CronDataIntervalTimetable
 
 PG_TABLES = ["orders", "payments", "users", "restaurants", "order_items", "couriers"]
 S3_DATASETS = ["app_events", "driver_gps_pings"]
@@ -23,6 +25,8 @@ END = datetime(2026, 11, 12, tzinfo=timezone.utc)
 EVENTS_LAST_DAY = date(2026, 10, 31)
 
 CLI = '"$INGESTION_PYTHON" -m cdebite_ingestion'
+# Fetches the Snowflake key from SSM, runs dbt, deletes the key. See dbt/run_dbt.sh.
+DBT = "bash /opt/cdebite/dbt/run_dbt.sh"
 
 default_args = {
     "retries": 2,  # transient failures (DNS, throttling) heal themselves
@@ -33,14 +37,14 @@ default_args = {
 
 @dag(
     dag_id="cdebite_pipeline",
-    # schedule="@daily",
     # Explicit DATA-INTERVAL timetable: each run covers [00:00, next 00:00) UTC and is named
     # by the interval's start. (Airflow 3's default cron timetable has no interval.)
     schedule=CronDataIntervalTimetable("0 0 * * *", timezone="UTC"),
     start_date=START,
     end_date=END,
     catchup=True,  # create a run for every past day -> this IS our backfill
-    max_active_runs=1,  # days run in order: the initial load finishes before day 2 starts
+    # Days run in order, and two dbt builds can never rebuild the same tables at once.
+    max_active_runs=1,
     max_active_tasks=6,  # each task is a Python process; cap RAM use on a laptop
     default_args=default_args,
     tags=["cdebite"],
@@ -82,20 +86,44 @@ def cdebite_pipeline():
             f'--start "{data_interval_start.isoformat()}" --run-id "{run_id}"'
         )
 
+    # retries=1: one retry covers a network blip. A failed data test fails again every time,
+    # so more retries would only burn Snowflake credits.
+    # execution_timeout: with max_active_runs=1, one hung task would block every later day.
+    @task.bash(retries=1, execution_timeout=timedelta(minutes=30))
+    def dbt(command: str):
+        return f"{DBT} {command}"
+
     # One extract -> load chain per dataset. The chains are independent, so they run in parallel.
     # .override(task_id=...) gives each copy of a task a unique, readable name in the UI.
+    # We collect every load task, because dbt must wait for all of them.
+    loads = []
+
     for t in PG_TABLES:
-        extract_postgres.override(task_id=f"extract_postgres_{t}")(t) >> load.override(
-            task_id=f"load_postgres_{t}"
-        )("postgres", t)
+        extracted = extract_postgres.override(task_id=f"extract_postgres_{t}")(t)
+        loaded = load.override(task_id=f"load_postgres_{t}")("postgres", t)
+        extracted >> loaded
+        loads.append(loaded)
+
     for d in S3_DATASETS:
-        extract_s3.override(task_id=f"extract_s3_{d}")(d) >> load.override(
-            task_id=f"load_s3_{d}"
-        )("s3", d)
+        extracted = extract_s3.override(task_id=f"extract_s3_{d}")(d)
+        loaded = load.override(task_id=f"load_s3_{d}")("s3", d)
+        extracted >> loaded
+        loads.append(loaded)
+
     for s in SHEETS:
-        extract_sheet.override(task_id=f"extract_sheets_{s}")(s) >> load.override(
-            task_id=f"load_sheets_{s}"
-        )("sheets", s)
+        extracted = extract_sheet.override(task_id=f"extract_sheets_{s}")(s)
+        loaded = load.override(task_id=f"load_sheets_{s}")("sheets", s)
+        extracted >> loaded
+        loads.append(loaded)
+
+    freshness = dbt.override(task_id="dbt_source_freshness")("source freshness")
+    # `build` runs models, snapshots and tests together in dependency order, so
+    # snap_couriers runs here every day. No separate `dbt snapshot` task is needed.
+    build = dbt.override(task_id="dbt_build")("build")
+
+    # Fan-in. The default trigger rule is all_success: if even one load fails, dbt does not
+    # run, and the marts keep yesterday's complete data instead of mixing old and new.
+    loads >> freshness >> build
 
 
 cdebite_pipeline()
