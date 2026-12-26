@@ -5,11 +5,13 @@
 # =============================================================================
 name: CI
 
-# WHEN to run: every push to any branch, and every pull request into main.
+# WHEN to run:
 on:
   push:
+    branches-ignore: [main] # on main, cd.yml runs these checks (see workflow_call)
   pull_request:
     branches: [main]
+  workflow_call: # lets cd.yml reuse this file as its first step
 
 # Least privilege: the temporary GitHub token may only READ the repository.
 permissions:

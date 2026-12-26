@@ -1,6 +1,6 @@
 # =============================================================================
 # Dockerfile: ONE image containing Airflow + our DAGs + ingestion code + dbt.
-# This is the image CD pushes to Docker Hub (README requirement).
+# This is the image CD pushes to GitHub Container Registry (README requirement).
 #
 # Key design: THREE separate Python environments inside one image
 #   1. Airflow's own env      (from the official image; we don't touch it)
