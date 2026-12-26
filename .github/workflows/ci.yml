@@ -1,0 +1,53 @@
+# =============================================================================
+# ci.yml: Continuous Integration. GitHub runs these checks on every push, on a
+# fresh machine, so the result doesn't depend on anyone's laptop.
+# It needs NO secrets: it only reads our code. It never touches AWS or Snowflake.
+# =============================================================================
+name: CI
+
+# WHEN to run: every push to any branch, and every pull request into main.
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+# Least privilege: the temporary GitHub token may only READ the repository.
+permissions:
+  contents: read
+
+# If you push twice quickly, cancel the older run: only the newest code matters.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10 # a stuck job can't use up your free minutes
+    steps:
+      # The machine starts empty, so first download our code.
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false # don't leave the token on the machine
+
+      # Same uv version as the laptop.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: '0.13.13'
+
+      # Pinned to a full commit SHA: a tag can be moved to different code, a SHA can't.
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: '1.17.3' # same version as the laptop
+          terraform_wrapper: false
+
+      # --locked: fail if uv.lock doesn't match pyproject.toml.
+      - name: Install Python tools
+        run: uv sync --locked
+
+      # The SAME command you run locally, so CI and your laptop can't disagree.
+      - name: Check Python and Terraform
+        run: make lint

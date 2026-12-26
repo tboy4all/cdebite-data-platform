@@ -74,9 +74,7 @@ def extract(
     with conn.cursor() as cur:
         # Values are passed as parameters: never string-formatted SQL.
         cur.execute(query, params)
-        columns = [
-            (d.name, PG_TO_ARROW.get(d.type_code, pa.string())) for d in cur.description
-        ]
+        columns = [(d.name, PG_TO_ARROW.get(d.type_code, pa.string())) for d in cur.description]
         rows = cur.fetchall()
 
     return pa.table(

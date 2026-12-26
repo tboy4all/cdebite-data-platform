@@ -24,14 +24,20 @@ def connect(s, private_key_pem: str, run_id: str):
         database=s.snowflake_database,
         schema="RAW",
         private_key=der,
-        enable_server_session_keep_alive_auto_detection=False,  # sync queries only: log out cleanly on close
+        # Sync queries only: log out cleanly on close.
+        enable_server_session_keep_alive_auto_detection=False,
         # QUERY_TAG labels every query with the Airflow run -> traceable in QUERY_HISTORY.
         session_parameters={"QUERY_TAG": f"cdebite-loader:{run_id}"},
     )
 
 
 def table_name(system: str, dataset: str) -> str:
-    return f"{system}_{dataset}".upper()  # e.g. POSTGRES_ORDERS
+    """e.g. POSTGRES_ORDERS. SQL can't take a table name as a parameter, so we must put it
+    in the text ourselves. Allowing only letters, digits and _ makes SQL injection impossible."""
+    name = f"{system}_{dataset}"
+    if not (name.isascii() and name.isidentifier()):
+        raise ValueError(f"Not a valid table name: {name!r}")
+    return name.upper()
 
 
 def load_file(conn, system: str, dataset: str, key: str) -> dict:
@@ -40,7 +46,8 @@ def load_file(conn, system: str, dataset: str, key: str) -> dict:
     cur = conn.cursor()
 
     exists = cur.execute(
-        "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'RAW' AND TABLE_NAME = %s",
+        "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES "
+        "WHERE TABLE_SCHEMA = 'RAW' AND TABLE_NAME = %s",
         (table,),
     ).fetchone()[0]
     file_present = bool(cur.execute(f"LIST {location}").fetchall())
@@ -54,23 +61,23 @@ def load_file(conn, system: str, dataset: str, key: str) -> dict:
             }
         # Create the table from the file's own schema. IGNORE_CASE => TRUE gives UPPERCASE
         # column names, so SQL and dbt never need "quoted" lowercase identifiers.
-        cur.execute(
-            f"""
+        # Rule S608 (SQL injection) is fine here: table_name() has already checked the name.
+        create_sql = f"""
             CREATE TABLE {table} USING TEMPLATE (
               SELECT ARRAY_AGG(OBJECT_CONSTRUCT(*)) WITHIN GROUP (ORDER BY ORDER_ID)
               FROM TABLE(INFER_SCHEMA(
-                LOCATION => '{location}', FILE_FORMAT => '{FILE_FORMAT}', IGNORE_CASE => TRUE)))"""
-        )
+                LOCATION => '{location}', FILE_FORMAT => '{FILE_FORMAT}', IGNORE_CASE => TRUE)))
+            """  # noqa: S608
+        cur.execute(create_sql)
         cur.execute(f"ALTER TABLE {table} ADD COLUMN _SOURCE_FILE VARCHAR")
         # New source columns get added automatically on later COPYs, instead of failing.
         cur.execute(f"ALTER TABLE {table} SET ENABLE_SCHEMA_EVOLUTION = TRUE")
 
     # Idempotent replace: both statements commit together, or neither does.
+    delete_sql = f"DELETE FROM {table} WHERE _SOURCE_FILE = %s"  # noqa: S608
     cur.execute("BEGIN")
     try:
-        deleted = cur.execute(
-            f"DELETE FROM {table} WHERE _SOURCE_FILE = %s", (key,)
-        ).fetchone()[0]
+        deleted = cur.execute(delete_sql, (key,)).fetchone()[0]
         loaded = 0
         if file_present:
             cur.execute(f"""

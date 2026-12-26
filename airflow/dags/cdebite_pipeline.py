@@ -4,7 +4,7 @@ Airflow only ORCHESTRATES. Ingestion tasks run our CLI in the isolated ingestion
 ($INGESTION_PYTHON) and dbt tasks run in the isolated dbt venv, so this file imports
 nothing heavy and parses in milliseconds."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from airflow.sdk import dag, task
 from airflow.timetables.interval import CronDataIntervalTimetable
@@ -19,10 +19,10 @@ SHEETS = [
     "support_refunds_disputes",
 ]
 
-START = datetime(2026, 10, 1, tzinfo=timezone.utc)
+START = datetime(2026, 10, 1, tzinfo=UTC)
 # The source is a fixed snapshot: events end Oct 31, the last restaurant update is Nov 11.
 # In a live system you'd remove END and let the DAG run forever.
-END = datetime(2026, 11, 12, tzinfo=timezone.utc)
+END = datetime(2026, 11, 12, tzinfo=UTC)
 EVENTS_LAST_DAY = date(2026, 10, 31)
 
 # 0-row guard. These tables get new rows every trading day, so an empty day means something
@@ -60,7 +60,7 @@ default_args = {
 )
 def cdebite_pipeline():
     # @task.bash: the function RETURNS a shell command, and Airflow runs it.
-    # Parameters named like context variables (data_interval_start, run_id) are filled in by Airflow.
+    # Airflow fills in parameters named like context variables (data_interval_start, run_id).
 
     @task.bash
     def extract_postgres(table: str, data_interval_start=None, run_id=None):
@@ -83,15 +83,21 @@ def cdebite_pipeline():
 
     @task.bash
     def extract_s3(dataset: str, data_interval_start=None, run_id=None):
-        cmd = f'{CLI} s3 --dataset {dataset} --start "{data_interval_start.isoformat()}" --run-id "{run_id}"'
-        # Missing files are only OK after the dataset's known end; inside the range they FAIL loudly.
+        cmd = (
+            f"{CLI} s3 --dataset {dataset} "
+            f'--start "{data_interval_start.isoformat()}" --run-id "{run_id}"'
+        )
+        # Missing files are only OK after the dataset's known end; before it they FAIL loudly.
         if data_interval_start.date() > EVENTS_LAST_DAY:
             cmd += " --allow-missing"
         return cmd
 
     @task.bash
     def extract_sheet(sheet: str, data_interval_start=None, run_id=None):
-        return f'{CLI} sheets --sheet {sheet} --start "{data_interval_start.isoformat()}" --run-id "{run_id}"'
+        return (
+            f"{CLI} sheets --sheet {sheet} "
+            f'--start "{data_interval_start.isoformat()}" --run-id "{run_id}"'
+        )
 
     @task.bash
     def load(system: str, dataset: str, data_interval_start=None, run_id=None):

@@ -23,15 +23,10 @@ SHEETS = {
 def extract(sa_info: dict, name: str) -> pa.Table:
     creds = Credentials.from_service_account_info(sa_info, scopes=SCOPES)
     worksheet = gspread.authorize(creds).open_by_key(SHEETS[name]).sheet1
-    rows = (
-        worksheet.get_all_values()
-    )  # list of rows, every cell a STRING; first row = header
+    rows = worksheet.get_all_values()  # list of rows, every cell a STRING; first row = header
     header, data = rows[0], rows[1:]
     # Keep every value as text in raw. Typing and cleaning (e.g. '#ORD...' ids,
     # 25 -> 0.25, mixed-case promo codes) happens in dbt staging, where it's tested and visible.
     return pa.table(
-        {
-            col: [row[i] if i < len(row) else None for row in data]
-            for i, col in enumerate(header)
-        }
+        {col: [row[i] if i < len(row) else None for row in data] for i, col in enumerate(header)}
     )

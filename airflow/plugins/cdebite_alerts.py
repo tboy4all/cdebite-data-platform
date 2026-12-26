@@ -32,8 +32,9 @@ def notify_slack_failure(context) -> None:
 
     # Our CLI does the sending: it already knows how to read secrets from SSM.
     # A list of arguments (no shell) means odd characters in the error can't run as commands.
+    # Rule S603 is fine here: the program and command are fixed; only the message text varies.
     try:
-        subprocess.run(
+        subprocess.run(  # noqa: S603
             [
                 os.environ["INGESTION_PYTHON"],
                 "-m",

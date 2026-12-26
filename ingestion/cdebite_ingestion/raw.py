@@ -1,7 +1,7 @@
 """Everything about how data lands in the raw bucket, shared by all extractors."""
 
 import io
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -30,10 +30,8 @@ def require_rows(rows: int, dataset: str, dt: date) -> None:
 def add_load_metadata(table: pa.Table, source: str, run_id: str) -> pa.Table:
     """Append the 3 lineage columns required by the brief to every row."""
     n = table.num_rows
-    now = datetime.now(timezone.utc)
-    table = table.append_column(
-        "_ingested_at", pa.array([now] * n, pa.timestamp("us", tz="UTC"))
-    )
+    now = datetime.now(UTC)
+    table = table.append_column("_ingested_at", pa.array([now] * n, pa.timestamp("us", tz="UTC")))
     table = table.append_column("_source", pa.array([source] * n, pa.string()))
     table = table.append_column("_run_id", pa.array([run_id] * n, pa.string()))
     return table

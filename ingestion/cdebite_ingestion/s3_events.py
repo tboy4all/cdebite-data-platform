@@ -30,9 +30,7 @@ def extract_day(src_s3, bucket: str, dataset: str, day: date) -> pa.Table | None
     if not keys:
         return None
     tables = [
-        pq.read_table(
-            io.BytesIO(src_s3.get_object(Bucket=bucket, Key=k)["Body"].read())
-        )
+        pq.read_table(io.BytesIO(src_s3.get_object(Bucket=bucket, Key=k)["Body"].read()))
         for k in sorted(keys)
     ]
     return pa.concat_tables(tables)

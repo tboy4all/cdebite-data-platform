@@ -12,9 +12,7 @@ def _env(name: str) -> str:
     return value
 
 
-@dataclass(
-    frozen=True
-)  # frozen = read-only after creation; settings never change mid-run
+@dataclass(frozen=True)  # frozen = read-only after creation; settings never change mid-run
 class Settings:
     platform_profile: str  # our account: raw bucket, our SSM secrets
     platform_region: str

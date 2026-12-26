@@ -28,10 +28,10 @@ terraform {
   # ---------------------------------------------------------------------------
   backend "s3" {
     bucket       = "cdebite-taiye-tfstate-141226339199"
-    key          = "bootstrap/terraform.tfstate"  # path of the state file inside the bucket
+    key          = "bootstrap/terraform.tfstate" # path of the state file inside the bucket
     region       = "eu-north-1"
-    encrypt      = true                           # encrypt the state object at rest
-    use_lockfile = true                           # S3-native lock: stops two applies at once
-    profile    = "cdebite"                      # uncomment if you use a named AWS CLI profile
+    encrypt      = true      # encrypt the state object at rest
+    use_lockfile = true      # S3-native lock: stops two applies at once
+    profile      = "cdebite" # uncomment if you use a named AWS CLI profile
   }
 }
