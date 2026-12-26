@@ -53,3 +53,16 @@ jobs:
       # The SAME command you run locally, so CI and your laptop can't disagree.
       - name: Check Python and Terraform
         run: make lint
+
+      # Reads every model, test and YAML file and checks that they fit together, for
+      # example that each ref() points to a real model. It doesn't connect to Snowflake,
+      # so the values are fake: profiles.yml only needs them to exist.
+      - name: Check the dbt project
+        env:
+          SNOWFLAKE_ACCOUNT: ci
+          SNOWFLAKE_DBT_USER: ci
+          SNOWFLAKE_DBT_ROLE: ci
+          SNOWFLAKE_WAREHOUSE: ci
+          SNOWFLAKE_DATABASE: ci
+          DBT_PRIVATE_KEY_PATH: /tmp/none
+        run: uv run --locked --group dbt dbt parse --project-dir dbt/cdebite --profiles-dir dbt/cdebite
