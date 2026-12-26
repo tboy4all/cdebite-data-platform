@@ -1,144 +1,229 @@
-# BUSINESS SCENARIO
+# CDEBite Data Platform
 
-`Client`: CDEBite
+CDEBite is a food delivery company in Portugal (Lisbon, Porto, Braga and Coimbra). Its data lives in three separate places: a Postgres database, Parquet files in S3 and Google Sheets.
 
-`Headquarters`: Lisbon, Portugal
+This project brings that data together in Snowflake every day, so the business can answer questions such as:
 
-`Engineering Role`: Consulting Data Engineer
+- Do we make money on each order?
+- Which cities deliver late, and why?
+- Are promo codes applied as marketing planned?
+- Are courier shifts matched to demand?
 
-`Objective`: Unified Multi-Source Ingestion & Dimensional Analytics Modeling in the On-Demand Food Delivery Domain
+## Architecture
 
+```mermaid
+flowchart LR
+  subgraph Sources
+    PG["Supabase Postgres<br/>orders, payments, users,<br/>restaurants, order items, couriers"]
+    S3S["S3 Parquet<br/>app events, GPS pings"]
+    GS["Google Sheets<br/>shifts, promos,<br/>contracts, refunds"]
+  end
 
-Headquartered in Lisbon, Portugal, `CDEBite` is an on-demand `food delivery platform` that connects customers browsing menus on its mobile and web apps with local restaurants and couriers across Lisbon, Porto, Braga, and Coimbra in Portugal.
+  subgraph Airflow["Airflow (Docker), one run per day"]
+    EX["Extract<br/>Python"]
+    LD["Load<br/>COPY INTO"]
+    DBT["dbt<br/>freshness, then build"]
+  end
 
-As order volume has scaled rapidly, operational data has become fragmented across disconnected tools: transactional records in `Supabase PostgreSQL`, high-frequency clickstream and courier telemetry in `AWS S3 Parquet` partitions, and commercial/operational trackers maintained manually across `four Google Sheets`.
+  RAW[("S3 raw bucket<br/>Parquet, one file per day")]
 
-Because these systems evolved independently without unified data modeling or governance, leadership faces `critical blind spots`:
+  subgraph Snowflake
+    R[("RAW")]
+    ST["STAGING<br/>clean, remove duplicates"]
+    INT["INTERMEDIATE<br/>business rules"]
+    M[("MARTS<br/>facts and dimensions")]
+  end
 
-- `Unclear Order Profitability`: Finance and operations cannot accurately calculate net contribution margin per order when payment retries, promotional discounts, changing restaurant commission rates, courier shift and bonus rates, and support refunds live across separate systems and manual sheets.
-  
-- `Unexplained Delivery Delays`: When deliveries run late, or orders are cancelled, teams cannot determine whether delays stem from restaurant preparation times, courier transit times, shift coverage gaps, or peak-hour congestion across cities and cuisines.
-  
-- `Unverified Marketing & Funnel Performance`: Marketing lacks visibility into which promotional codes drive repeat orders versus one-time discount usage, as well as where users drop off across the app-to-checkout funnel.
-  
-- `Data Reliability & Reconciliation Friction`: Manual spreadsheet formatting inconsistencies, duplicate GPS/payment retries, late-arriving event partitions, and changing partner contract terms create reporting discrepancies and slow down cross-functional decisions.
+  PG --> EX
+  S3S --> EX
+  GS --> EX
+  EX --> RAW
+  RAW --> LD
+  LD --> R
+  R --> ST
+  ST --> INT
+  INT --> M
+  DBT -. runs .-> ST
+  DBT -. runs .-> INT
+  DBT -. runs .-> M
+  Airflow -. on failure .-> SL["Slack alert"]
+```
 
+| Part | Tool | Why |
+|---|---|---|
+| Infrastructure | Terraform | Everything is written as code and can be recreated |
+| Raw storage | AWS S3 | Keeps every daily extract, so Snowflake can be rebuilt without the source |
+| Warehouse | Snowflake | Separates storage from compute, and suspends itself when idle |
+| Transformation | dbt | SQL models with tests and documentation |
+| Orchestration | Airflow | Schedule, retries, backfill and alerts |
+| Packaging | Docker, uv | The same locked versions on a laptop and in CI |
+| CI/CD | GitHub Actions, GitHub Container Registry | Checks every push and publishes a tested image |
 
-You have been brought in as a `Data Engineer` to design and implement a `Unified Data Platform ` that solves these problems. To solve this problem, you need to build their data platform that combines various technologies.
+## How a daily run works
 
-### Data Sources
-The following eleven entities span CDEBite’s `transactional database`, partitioned event/telemetry Parquet files in `S3`, and four operational `Google Sheets`. Engineers should expect real-world grime: varying timestamps and date formats, nullable fields, duplicate retries, casing/whitespace noise, and late-arriving partitions.
+1. **Extract.** Twelve tasks read one day of data and write Parquet files to S3. Each row gets `_ingested_at`, `_source` and `_run_id`.
+2. **Load.** Each file is copied into the `RAW` schema.
+3. **Check and transform.** Once all twelve loads succeed, dbt checks freshness, then builds and tests every model.
 
-They are as follows:
+### Reliability
 
-### 1. Supabase (PostgreSQL Transactional Tables)
+- **Safe to re-run.** File names depend only on the day. A load deletes that file's rows and copies them again in one transaction, so a retry never creates duplicates.
+- **Incremental.** Orders, payments, users, restaurants and order items load only changed rows, plus a one-hour overlap to catch late commits. Couriers have no change date, so they load in full, and a dbt snapshot records their history.
+- **Fails on empty days.** If a table that must have data returns 0 rows, the task stops before writing anything, so good data is not replaced.
+- **Retries and alerts.** Failed tasks retry with growing waits. Slack is alerted only when all retries are used.
+- **All or nothing.** dbt does not run if any load fails, so the marts keep their last complete data.
 
-- `Description:` Food Delivery Platform transactional database, including tables such as  Users, Order_items etc.
-- `Format:` Database Table
-- `Data Location:` In a Transactional Postgres Database
-  - Database `credentials` located here: [SSM Parameter Store](
-  https://eu-central-1.console.aws.amazon.com/systems-manager/parameters/%252Fproduction%252Fsupabase%252Fdatabase%252Fcredentials/description?region=eu-central-1&tab=Table) in AWS
+## Data model
 
-- **Tables**
-   - `Users` - user_id (PK), full_name, email, phone_number, city, signup_at, account_status, updated_at
-   - `Restaurants` - restaurant_id (PK), restaurant_name, cuisine_type, city, street_address, latitude, longitude, avg_prep_time_mins, is_active, created_at, updated_at
-   - `Orders` - order_id (PK), user_id, restaurant_id, courier_id, promo_code, order_status, subtotal_amount, delivery_fee, discount_amount, total_amount, placed_at, preparing_at, picked_up_at, delivered_at, cancelled_at, updated_at
-   - `Order_Items` - order_item_id (PK), order_id, item_name, item_category, quantity, unit_price, line_total, created_at
-   - `Payments` - payment_id (PK), order_id, payment_method, payment_status, amount, currency, provider_txn_ref, attempt_number, created_at, updated_at
-   - `Couriers` - courier_id (PK), full_name, phone_number, city, vehicle_type, created_at
+| Table | One row per | Answers |
+|---|---|---|
+| `fct_orders` | order | Revenue, costs and margin |
+| `fct_deliveries` | delivered order | Speed, lateness, distance |
+| `fct_sessions` | app session | Steps from opening the app to ordering |
+| `fct_promo_redemptions` | order with a promo code | Whether promo rules were followed |
+| `fct_courier_shifts` | scheduled shift | Shift use and pay |
+| `dim_date`, `dim_users`, `dim_restaurants`, `dim_couriers` | day, user, restaurant, courier version | Shared details for filtering and grouping |
 
-  
-### 2. AWS S3 (Partitioned Parquet Event & Telemetry Streams)
+**Margin per order** = commission + delivery fee − discount − courier cost − approved refunds
 
-- `Description:` Food Delivery Platform Telemetry data tracking delivery driver information, and platform events.
-- `Format:` Parquet
-- `Data Location:` In an S3 Data Lake on [AWS HERE](https://eu-central-1.console.aws.amazon.com/s3/buckets/cde-capstone-project?region=eu-central-1)
-- **Entities**
-   - `App_Events` - event_id (PK), session_id, user_id, order_id, restaurant_id, event_name, event_timestamp, ingested_at, promo_code, device_platform, app_version, city, event_properties (nested JSON/struct), year, month, day
-   - `Driver_gps_pings` - ping_id (PK), courier_id, order_id, ping_timestamp, received_at, latitude, longitude, speed_kmh, heading_deg, accuracy_m, courier_status, battery_pct, year, month, day
+Personal data such as names, emails and phone numbers of customers is kept out of the marts.
 
+## Results
 
-### 3. Google Sheets (4 Operational & Commercial Trackers)
+The backfill loaded 1 October to 12 November 2026 in 43 daily runs. Row counts match the source exactly:
 
-- `Description:` Marketing and Operations google sheets for tracking customer interaction and business performance.
-- `Format:` Google Spreadsheet
-- `Data Location:` In Spreadsheets [HERE](https://drive.google.com/drive/folders/1-VuHw3Rl40UIm98bS988SdUOSpELzisW?usp=sharing)
-- `Frequency:` These are Static Datasets
+| Table | Rows |
+|---|---|
+| orders | 15,500 |
+| order_items | 38,754 |
+| payments | 17,327 |
+| users | 2,000 |
+| couriers | 150 |
+| restaurants | 120 |
 
+The dbt build finishes with all 149 steps successful (29 models, 1 snapshot and 119 tests) and no warnings.
 
-### Note: 
-- To retrieve all Data stored on AWS, use your existing credentials to login and ensure you are in the Frankfurt Region.
-  - However, the expectation is that your pipeline must be designed to extract the objects from s3.
-  - Full Permissions on s3 and SSM have been given to your user.
+### Main findings
 
-#### DO NOT EXPOSE/PUSH THE KEYS ON GITHUB !!!!!!!!!!!.
+Amounts are in the currency of the source data.
 
-The Google Sheets Operational & Commercial Tracker Datasets provided above `MUST` be moved to your own `PRIVATE` google sheet account, this will allow you to set up all necessary `CREDENTIALS` like `SERVICE ACCOUNT` to be able to communicate with Google API to be able to programatically extract the data from the spread sheet.
+1. **Every delivered order loses about 10.07.** Courier cost (318,460) is 1.4 times platform revenue (228,028). Removing every discount and refund would still leave a loss of about 90,000.
+2. **53% of courier shifts have no matching delivery**, up to 146,544 in pay. This is an upper limit, because the sheet holds planned shifts and couriers also deliver outside them.
+3. **1,927 paid orders have no recorded delivery**, worth about 151,000. They may be undelivered, or their status was never updated.
+4. **The app and the marketing sheet disagree on promos.** All 4,283 promo orders got 15% off, up to 7.00, whatever the code. The sheet gives a different rule for each code.
+5. **15.5% of deliveries take over 60 minutes.** Late trips are not longer, and kitchens explain only 3.6 of the 22 extra minutes.
 
+## Project structure
 
-### PROJECT OBJECTIVES
-Implement a `Production-Grade` solution that covers the following:
-- Data Ingestion (Raw Layer)
-  - Develop an extraction layer that reads data from each source.
-  - Store raw, unprocessed data in Cloud Object Storage (e.g., S3, GCS, Azure Blob) in Parquet format.
-  - Include metadata tracking like the load time.
-  - `Pay Attention` to the messy state of the data like
-    - Column naming
-    - User Emails
-    - Many more
-   
-### Data Storage and Modeling:
-Design a suitable `Data Warehouse` of choice like Snowflake, Redshift, BigQuery e.t.c to house these data in a unified and central storage to serve downstream use cases.
-Since the output of your work will be consumed by downstream users for Analytics, ML, etc. You `MUST` ensure the data is properly transformed and modeled using dbt for easier consumption and querying.
+```
+├── .github/workflows/     CI checks, and CD to publish the image
+├── airflow/
+│   ├── dags/              the daily pipeline
+│   └── plugins/           Slack failure alerts
+├── dbt/
+│   ├── cdebite/           models, tests, snapshot, macros
+│   └── run_dbt.sh         gets the Snowflake key, runs dbt, deletes the key
+├── ingestion/             Python package: extract and load
+├── scripts/               image smoke test, source checks
+├── terraform/
+│   ├── bootstrap/         bucket for the Terraform state
+│   └── platform/          AWS and Snowflake resources
+├── Dockerfile             one image: Airflow, ingestion and dbt
+├── docker-compose.yml     runs Airflow locally
+└── Makefile               run `make` to list every command
+```
 
-### Data Cleaning and Enrichment
-- Perform data cleaning and standardization on the raw data where necessary.
-- Enrich the datasets by performing joins, aggregation, categorization etc. based on your understanding of the datasets and as you deemed necessary.
-- Make sure the data is of high quality and can be trusted.
+## Getting started
 
-### Orchestration:
-- `Apache Airflow` must be used for orchestrating the entire workflow, which includes:
-  - Extracting the data from the different data sources and writing to a data lake.
-  - Transforming the data to ensure high quality and trust.
-  - Modelling the data for easier consumption and high performant querying.
-  - Testing and validating the accuracy of the data.
-- You must also follow best practices like:
-  - Idempotency
-  - Incremental processing
-  - Implementing retries.
-  - Failure notification/alert.
-  - Etc.
+**You need** Docker, uv, Terraform 1.17, the AWS CLI, an AWS account, a Snowflake account and read access to the sources.
 
-### Containerization:
-For reproducibility across environments,
-- You need to package all your code as a Docker image and push the image to a cloud-based container registry (e.g Docker Hub).
-- This includes all of your Python code and DAG.
+1. **Install the Python tools**
 
-### CI/CD Pipeline:
-`Continuous Integration` and `Continuous Deployment` (CI/CD) should be integrated to your Github Repository. It should include:
-- `CI` that carries out checks on code linting to ensure code written follows best practices.
-- `CD` to carry out the Build and Push of your python code to a Cloud based Container Registry.
+   ```bash
+   make setup
+   ```
 
-### Infrastructure as Code (Terraform):
-- All `Cloud Infrastructures` like IAM, Object storage, DB/DW Networking resource provisioning `MUST` be `Terraformed`.
-- `Terraform State` File backend managed in the cloud using Object Storage.
+2. **Create the infrastructure.** Run bootstrap first, because it creates the bucket that stores the Terraform state.
 
-### BONUS (NOT MANDATORY)
-Derive any insights from the Data Set, and any recommendations on what `CDEBite` can do as a result of the data available.
+   ```bash
+   make tf-init TF_DIR=terraform/bootstrap
+   make tf-plan TF_DIR=terraform/bootstrap
+   make tf-apply TF_DIR=terraform/bootstrap
 
+   make tf-init
+   make tf-plan
+   make tf-apply
+   ```
 
-### SUBMISSION REQUIREMENTS
-- A `GitHub Repository` containing a well documented `README` of the entire project. It should contain important information like the:
-  - Project overview/background.
-  - Project structure.
-  - Architecture diagram.
-  - Choice of tools and technology.
-  - How to set up the project.
-  - e.t.c.
+3. **Store the secrets.** Terraform creates each AWS SSM parameter with a placeholder. Put the real values in with `aws ssm put-parameter --overwrite`:
 
-A `Power Point` or something similar for presentation of the entire project to the management.
-Project submission will close on the `23rd of December, 2026`.
+   | Parameter, under your SSM prefix | Value |
+   |---|---|
+   | `google/service_account_json` | Google service account key |
+   | `snowflake/loader_private_key` | Key of the Snowflake loader user |
+   | `snowflake/dbt_private_key` | Key of the Snowflake dbt user |
+   | `slack/webhook_url` | Slack incoming webhook |
 
-Github link should be submitted via the link [HERE]().
+4. **Create a `.env` file** in the project root. It is never committed. It needs:
 
-###  PLEASE REACH OUT ON SLACK IF CLARIFICATION NEEDED.
+   - **AWS:** `PLATFORM_AWS_PROFILE`, `PLATFORM_AWS_REGION`, `SOURCE_AWS_PROFILE`, `SOURCE_AWS_REGION`, `SOURCE_BUCKET`, `RAW_BUCKET`, `SUPABASE_SSM_PARAM`, `SSM_PREFIX`
+   - **Snowflake:** `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_WAREHOUSE`, `SNOWFLAKE_DATABASE`, `SNOWFLAKE_LOADER_USER`, `SNOWFLAKE_LOADER_ROLE`, `SNOWFLAKE_DBT_USER`, `SNOWFLAKE_DBT_ROLE`
+   - **Airflow:** `AIRFLOW_UID`, `AIRFLOW_FERNET_KEY`, `AIRFLOW_JWT_SECRET`, `AIRFLOW_API_SECRET_KEY`, `AIRFLOW_ADMIN_USER`, `AIRFLOW_ADMIN_PASSWORD`
+
+5. **Start Airflow**
+
+   ```bash
+   make build
+   make init
+   make up
+   make dag-dbt-debug   # checks the key and the Snowflake connection
+   ```
+
+6. **Run the pipeline.** Open `http://localhost:8080` and switch on `cdebite_pipeline`. Airflow then processes every past day in order.
+
+## CI/CD
+
+| Workflow | When | What it does |
+|---|---|---|
+| CI | Pushes to other branches, and pull requests | ruff, Terraform formatting, `dbt parse` |
+| CD | Pushes to `main` | The CI checks, then builds, tests and publishes the image |
+
+Images are published to `ghcr.io/tboy4all/cdebite-data-platform` with two tags: the commit ID, to return to an exact version, and `latest`.
+
+## Security
+
+- Secrets live in AWS SSM Parameter Store, not in Git, the Docker image or the Terraform state.
+- The pipeline's AWS user can reach only the raw bucket and its own SSM parameters.
+- Loading and transforming use separate Snowflake users and roles, both with key-pair login.
+- CI needs no cloud credentials.
+
+## Assumptions
+
+**Confirmed by the project lead**
+
+- Timestamps in the Google Sheets are in UTC.
+- A delivery is late after 60 minutes. This is an analysis rule, not a customer promise.
+
+**Our own, still to be confirmed by the business**
+
+- CDEBite, not the restaurant, pays for promo discounts.
+- Commission is calculated on the food subtotal.
+- Courier cost is shared: a city's shift pay for the day is divided by its delivered orders, plus the average peak bonus.
+- Order items never change after they are created.
+- GPS points with accuracy worse than 50 metres are ignored.
+
+## Known limits
+
+- **Order history:** Postgres keeps only the current version of a row, so changes made before our first load cannot be recovered. The same is true for couriers.
+- **App sessions:** the data contains almost only sessions that ended in an order, so it cannot show where customers leave.
+- **Hosting:** Airflow runs on one laptop. If it is off, nothing runs and no alert is sent.
+- **Tests run after a table is built**, so a failed test does not undo bad data.
+
+**Next improvements:** an outside monitor that alerts when no run happens, a check for unusually low row counts, and building in a separate schema before publishing.
+
+## Cost and shutdown
+
+The Snowflake warehouse is the smallest size and suspends after 60 seconds. Airflow runs locally at no cloud cost.
+
+- **Stop Airflow:** `make down`
+- **Remove the cloud resources:** empty the S3 buckets, then run `terraform -chdir=terraform/platform destroy`. This deletes all loaded data. Remove `terraform/bootstrap` last, because it holds the state.
