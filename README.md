@@ -1,13 +1,17 @@
 # CDEBite Data Platform
 
-CDEBite is a food delivery company in Portugal (Lisbon, Porto, Braga and Coimbra). Its data lives in three separate places: a Postgres database, Parquet files in S3 and Google Sheets.
+CDEBite is a food delivery company in Portugal (Lisbon, Porto, Braga and Coimbra). Its data lives in three separate places: a Postgres database, Parquet files in S3 and four Google Sheets.
 
-This project brings that data together in Snowflake every day, so the business can answer questions such as:
+This project brings that data together in Snowflake every day. It was built to answer four questions that leadership could not answer before:
 
-- Do we make money on each order?
-- Which cities deliver late, and why?
-- Are promo codes applied as marketing planned?
-- Are courier shifts matched to demand?
+| Question | Short answer from October 2026 |
+|---|---|
+| Do we make money on each order? | No. The average delivered order loses 10.07, mainly because of courier cost. |
+| Why are deliveries late? | 15.5% take over 60 minutes. The extra time is split between the restaurant and the road. |
+| Do promo codes bring customers back? | We see no sign of it. 84% return within 7 days with a promo, 85% without. |
+| Can we trust the numbers? | Yes. Row counts match the source database exactly, and all data tests pass. |
+
+See [Main findings](#main-findings) for the details, or the [management presentation](docs/slides/CDEBite_presentation.pdf).
 
 ## Architecture
 
@@ -73,6 +77,24 @@ flowchart LR
 - **Retries and alerts.** Failed tasks retry with growing waits. Slack is alerted only when all retries are used.
 - **All or nothing.** dbt does not run if any load fails, so the marts keep their last complete data.
 
+## Data cleaning
+
+Raw data is stored exactly as it arrives. Cleaning happens in the dbt staging models, where it can be tested and reviewed.
+
+| Problem in the source | What we do |
+|---|---|
+| The same order or payment is extracted more than once | Keep only the latest version of each ID |
+| Several payment attempts for one order | Combine them into one row per order before joining, so revenue is not counted twice |
+| Promo codes in mixed case (`save20`, `SAVE20`) | Trim and convert to uppercase |
+| Refund order IDs written as `#C2C3...` | Remove `#` and convert to lowercase, so they match the orders |
+| Sheet times in different formats (`9:00:00`, `11:00`) | Convert to one timestamp format in UTC |
+| Commission stored as `25`, not `0.25`, and changing over time | Convert to a rate, and use the contract valid on the order date |
+| Shifts that cross midnight | Split between the two days |
+| Inaccurate GPS points | Ignore points with accuracy worse than 50 metres |
+| Sheet name misspelled (`restuarant_...`) | Map it to the correct name |
+
+We also checked customer emails. All 2,000 are present, valid, in lowercase and unique, so they needed no correction.
+
 ## Data model
 
 | Table | One row per | Answers |
@@ -105,13 +127,22 @@ The dbt build finishes with all 149 steps successful (29 models, 1 snapshot and 
 
 ### Main findings
 
-Amounts are in the currency of the source data.
+All amounts are in euros.
 
-1. **Every delivered order loses about 10.07.** Courier cost (318,460) is 1.4 times platform revenue (228,028). Removing every discount and refund would still leave a loss of about 90,000.
+1. **The average delivered order loses 10.07.** Courier cost (318,460) is 1.4 times platform revenue (228,028). Removing every discount and refund would still leave a loss of about 90,000.
 2. **53% of courier shifts have no matching delivery**, up to 146,544 in pay. This is an upper limit, because the sheet holds planned shifts and couriers also deliver outside them.
 3. **1,927 paid orders have no recorded delivery**, worth about 151,000. They may be undelivered, or their status was never updated.
 4. **The app and the marketing sheet disagree on promos.** All 4,283 promo orders got 15% off, up to 7.00, whatever the code. The sheet gives a different rule for each code.
-5. **15.5% of deliveries take over 60 minutes.** Late trips are not longer, and kitchens explain only 3.6 of the 22 extra minutes.
+5. **Promos show no sign of bringing customers back.** Of customers whose first October order used a promo, 84% ordered again within 7 days. Without a promo it was 85%.
+6. **15.5% of deliveries take over 60 minutes.** Late orders take 22 minutes longer: about 11 more on the road and 10 more between the start of cooking and pickup. The trips themselves are not longer in distance.
+7. **City and cuisine matter more than the hour.** Porto is late most often (17.8%) and Lisbon least (12.9%). Pizza, Thai and tacos are late about 17% of the time, sushi 11.8%. There is no clear rush-hour pattern, and cancellations stay between 6.5% and 8.4% for every cuisine.
+
+### Recommendations
+
+1. **Match courier shifts to demand**, starting with Coimbra, where 66% of shifts have no matching delivery.
+2. **Check the 1,927 paid orders** with no recorded delivery, and refund customers where needed.
+3. **Agree one set of promo rules** between marketing and the app, then test whether each code brings extra orders.
+4. **Work on pickup and road time**, starting with Porto and with the restaurants that take longest.
 
 ## Project structure
 
@@ -123,6 +154,7 @@ Amounts are in the currency of the source data.
 ├── dbt/
 │   ├── cdebite/           models, tests, snapshot, macros
 │   └── run_dbt.sh         gets the Snowflake key, runs dbt, deletes the key
+├── docs/slides/           management presentation
 ├── ingestion/             Python package: extract and load
 ├── scripts/               image smoke test, source checks
 ├── terraform/
@@ -143,7 +175,14 @@ Amounts are in the currency of the source data.
    make setup
    ```
 
-2. **Create the infrastructure.** Run bootstrap first, because it creates the bucket that stores the Terraform state.
+2. **Create the infrastructure.** Prepare these first:
+
+   - In both Terraform folders, copy `terraform.tfvars.example` to `terraform.tfvars` and fill it in.
+   - Create a Snowflake service user for Terraform by hand, with key-pair login. Its settings are in `terraform/platform/variables.tf`.
+   - Create a key pair each for the loader and dbt users in `~/.secrets/snowflake/`.
+   - Replace the bucket name in both `backend "s3"` blocks with your own.
+
+   Run bootstrap first, because it creates the bucket that stores the Terraform state. For its very first run, comment out the `backend` block in `terraform/bootstrap/versions.tf`. That file explains how to move the state to S3 afterwards.
 
    ```bash
    make tf-init TF_DIR=terraform/bootstrap
@@ -164,7 +203,7 @@ Amounts are in the currency of the source data.
    | `snowflake/dbt_private_key` | Key of the Snowflake dbt user |
    | `slack/webhook_url` | Slack incoming webhook |
 
-4. **Create a `.env` file** in the project root. It is never committed. It needs:
+4. **Create your `.env` file** with `cp .env.example .env`, then fill it in. It is never committed. It needs:
 
    - **AWS:** `PLATFORM_AWS_PROFILE`, `PLATFORM_AWS_REGION`, `SOURCE_AWS_PROFILE`, `SOURCE_AWS_REGION`, `SOURCE_BUCKET`, `RAW_BUCKET`, `SUPABASE_SSM_PARAM`, `SSM_PREFIX`
    - **Snowflake:** `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_WAREHOUSE`, `SNOWFLAKE_DATABASE`, `SNOWFLAKE_LOADER_USER`, `SNOWFLAKE_LOADER_ROLE`, `SNOWFLAKE_DBT_USER`, `SNOWFLAKE_DBT_ROLE`
@@ -216,6 +255,8 @@ Images are published to `ghcr.io/tboy4all/cdebite-data-platform` with two tags: 
 
 - **Order history:** Postgres keeps only the current version of a row, so changes made before our first load cannot be recovered. The same is true for couriers.
 - **App sessions:** the data contains almost only sessions that ended in an order, so it cannot show where customers leave.
+- **Late files:** if new event files arrive for a day that is already loaded, that day must be run again.
+- **Networking:** there is no private network (VPC) to manage, because Snowflake is a managed service and Airflow runs locally. Snowflake logins are protected by keys, but are not yet limited to known IP addresses.
 - **Hosting:** Airflow runs on one laptop. If it is off, nothing runs and no alert is sent.
 - **Tests run after a table is built**, so a failed test does not undo bad data.
 
