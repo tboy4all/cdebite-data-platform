@@ -2,6 +2,9 @@
 
 Run from the project root:
     uv run --no-project --with python-pptx python docs/slides/build_slides.py
+
+How to read this file: first the colours, then small helper functions that draw one
+thing each (a card, a chart, a table), then the slides in order.
 """
 
 import re
@@ -152,11 +155,29 @@ def new_slide(title, notes, dark=False):
 def points(slide, x, y, w, items, step=1.5):
     """Short explanations beside a chart: a bold line, then one plain sentence."""
     for i, (head, body) in enumerate(items):
-        text(slide, x, y + i * step, w, step - 0.15, [(head, 19, True, INK), (body, 15, False, GREY)])
+        lines = [(head, 19, True, INK), (body, 15, False, GREY)]
+        text(slide, x, y + i * step, w, step - 0.15, lines)
 
 
 def footnote(slide, content):
     text(slide, LEFT, 6.93, 10.8, 0.3, [(content, 11, False, GREY)])
+
+
+def add_table(slide, rows, y, h, widths, size=15, numbers=False):
+    """The first row is the header. numbers=True aligns every column after the first right."""
+    table = slide.shapes.add_table(
+        len(rows), len(widths), Inches(LEFT), Inches(y), Inches(sum(widths)), Inches(h)
+    ).table
+    for c, width in enumerate(widths):
+        table.columns[c].width = Inches(width)
+    for r, row in enumerate(rows):
+        for c, value in enumerate(row):
+            cell = table.cell(r, c)
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            bold = r == 0 or c == 0
+            align = PP_ALIGN.RIGHT if numbers and c > 0 else PP_ALIGN.LEFT
+            colour = WHITE if r == 0 else INK
+            write(cell.text_frame, [(value, size, bold, colour)], align, gap=0)
 
 
 def add_chart(slide, kind, x, y, w, h, categories, series, fmt, description):
@@ -216,9 +237,9 @@ def stacked(chart, fmt, colours, label_colours):
 # ---------- 1. Title ----------
 s = new_slide(
     "",
-    "Good morning. I'm presenting the data platform I built for CDEBite, and what one month "
-    "of data tells us about the business. I'll keep it in plain words, and I'm happy to take "
-    "technical questions at the end.",
+    "Good morning. I built a data platform for CDEBite. Today I will show what one month of "
+    "data tells us about the business, and what I think we should do next. I will use plain "
+    "words. Technical questions are welcome at the end.",
     dark=True,
 )
 s.shapes.title.top, s.shapes.title.height = Inches(1.9), Inches(1.7)
@@ -243,10 +264,11 @@ for i, (big, small) in enumerate(
 
 # ---------- 2. Problem ----------
 s = new_slide(
-    "Scattered data left four questions unanswered",
-    "Orders and payments sat in a database. App clicks and courier locations sat in files. "
-    "Shifts, promotions, contracts and refunds were typed into spreadsheets by hand. "
-    "Because nothing was joined, nobody could answer these four questions with confidence.",
+    "Leaders had four questions and no joined data",
+    "The data was in three places. Orders and payments were in a database. App clicks and "
+    "courier locations were in files. Shifts, promotions, contracts and refunds were in "
+    "spreadsheets. To know the profit on one order, you need all three. "
+    "So nobody could answer these four questions with confidence.",
 )
 for i, (head, body) in enumerate(
     [
@@ -258,10 +280,10 @@ for i, (head, body) in enumerate(
     card(s, LEFT, 1.9 + i * 1.6, 4.5, 1.4, [(head, 20, True, DEEP), (body, 15, False, INK)])
 for i, (head, body) in enumerate(
     [
-        ("Do we make money on each order?", "Costs and income were in different places"),
-        ("Why are deliveries late?", "Restaurant, road or too few couriers?"),
+        ("Do we make money on each order?", "Income and costs were in different places"),
+        ("Why are deliveries late?", "Is it the restaurant or the road?"),
         ("Do promotions bring customers back?", "Or do people only use the discount?"),
-        ("Can we trust the numbers?", "Manual sheets, repeated and missing records"),
+        ("Can we trust the numbers?", "Some records were repeated or typed by hand"),
     ]
 ):
     number(s, 6.0, 1.95 + i * 1.2, i + 1)
@@ -272,18 +294,18 @@ for i, (head, body) in enumerate(
 
 # ---------- 3. Summary ----------
 s = new_slide(
-    "The average delivery loses money, and couriers are the main cost",
-    "This is the whole talk on one page. The average delivered order loses about ten. "
-    "One in six or seven deliveries is late. Promotions show no sign of bringing people back. "
-    "And the numbers can be trusted, because they match the source exactly. "
+    "In short: the average delivery loses money",
+    "This is the whole talk on one page. The average delivered order loses about ten euros. "
+    "About 15 in every 100 deliveries are late. Promotions show no sign of bringing people "
+    "back. The data is complete: it matches the source database exactly. "
     "If you remember one thing: start with courier shifts.",
 )
 for i, (big, head, body, colour) in enumerate(
     [
         (money(-10.07, 2), "per delivered order", "Couriers cost more than we earn", ORANGE),
         ("15.5%", "of deliveries are late", "They take more than 60 minutes", GREEN),
-        ("84% vs 85%", "of customers return", "With a promotion vs without one", GREEN),
-        ("100%", "of source rows loaded", "Totals match in all six database tables", GREEN),
+        ("84% vs 85%", "of customers order again", "With a promotion vs without one", GREEN),
+        ("100%", "of database rows loaded", "Totals match in all six tables", GREEN),
     ]
 ):
     card(
@@ -298,16 +320,17 @@ card(
 
 # ---------- 4. Platform ----------
 s = new_slide(
-    "The platform joins all the data every day",
-    "Think of a restaurant kitchen. Ingredients arrive, we store them untouched, we clean and "
-    "prepare them, and we serve a finished dish. Airflow is the head chef: it starts each step "
-    "in the right order and tells us on Slack if something goes wrong. "
-    "For technical listeners: Python extracts to Parquet in S3, Snowflake loads it with COPY, "
-    "and dbt builds staging, intermediate and mart layers.",
+    "A daily pipeline brings all the data together",
+    "Think of a restaurant kitchen. Ingredients arrive. We keep them in the store room, clean "
+    "and prepare them, and serve a finished dish. Airflow is the head chef: it starts each "
+    "step in the right order, and sends a Slack message if a step fails. "
+    "Why keep a copy first? If something goes wrong later, we can start again from our copy. "
+    "For technical listeners: Python writes Parquet to S3, Snowflake loads it with COPY, and "
+    "dbt builds the staging, intermediate and mart layers.",
 )
 steps = [
     ("Collect", "Python", "Read one day from each source"),
-    ("Store", "Amazon S3", "Keep an untouched copy"),
+    ("Store", "Amazon S3", "Keep our own copy"),
     ("Load", "Snowflake", "Bring it into one place"),
     ("Clean", "dbt", "Fix errors, apply business rules"),
     ("Answer", "Data tables", "Profit, delivery, promotions"),
@@ -329,59 +352,99 @@ for i, (head, tool, body) in enumerate(steps):
 card(
     s, LEFT, 4.95, 11.93, 1.35,
     [
-        ("Airflow runs every step in order, once a day", 19, True, DEEP),
-        ("It tries again after a short problem, and sends a Slack alert if a step still fails",
+        ("Airflow runs every step in the right order", 19, True, DEEP),
+        ("If a step fails, it tries again. If it still fails, we get a Slack message.",
          15, False, INK),
     ],
 )  # fmt: skip
 
-# ---------- 5. Trust ----------
+# ---------- 5. Cleaning ----------
 s = new_slide(
-    "The numbers match the source, row for row",
-    "Before showing any finding, I checked the totals. Every database table has exactly the "
-    "same number of rows as the source. The build also runs 119 automatic data tests, and all "
-    "pass. If a day arrives empty, the pipeline stops before it can replace good data.",
+    "We fix messy data before we use it",
+    "Real data is never clean. The same order can arrive twice. People type promotion codes in "
+    "different ways. Restaurant contracts change during the month. If we ignore this, we count "
+    "money twice or use the wrong rate. Every fix is a written rule that we can check. "
+    "I also checked all 2,000 customer emails, and they needed no correction.",
 )
-rows = [
-    ("Table", "In the source", "In our platform"),
-    ("Orders", "15,500", "15,500"),
-    ("Order items", "38,754", "38,754"),
-    ("Payments", "17,327", "17,327"),
-    ("Customers", "2,000", "2,000"),
-    ("Couriers", "150", "150"),
-    ("Restaurants", "120", "120"),
-]
-table = s.shapes.add_table(
-    len(rows), 3, Inches(LEFT), Inches(1.95), Inches(6.4), Inches(4.55)
-).table
-for r, row in enumerate(rows):
-    for c, value in enumerate(row):
-        cell = table.cell(r, c)
-        cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-        write(
-            cell.text_frame,
-            [(value, 16, r == 0, WHITE if r == 0 else INK)],
-            PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT,
-            gap=0,
-        )
+add_table(
+    s,
+    [
+        ("What we found", "Example", "What we do"),
+        ("Repeated records", "The same order read twice", "Keep the newest version"),
+        ("Several payment tries", "One failed, then one worked", "Group them under one order"),
+        ("Mixed promo codes", "save20 and SAVE20", "Use one spelling"),
+        ("Badly typed order IDs", "A refund for #C2C3...", "Match it to the real order"),
+        ("Shifts past midnight", "19:00 to 03:00", "Split the hours between two days"),
+        ("Changing contracts", "A new rate from 17 October", "Use the rate of the order day"),
+        ("Weak GPS points", "More than 50 metres off", "Leave them out"),
+    ],
+    y=1.85, h=4.8, widths=(3.4, 4.1, 4.43),
+)  # fmt: skip
+
+# ---------- 6. Trust ----------
+s = new_slide(
+    "Our totals match the source database exactly",
+    "Before looking for answers, I checked that no data was missing. All six database tables "
+    "have the same number of rows as the source. We also run 119 automatic tests, and they all "
+    "pass. If important data arrives empty, the pipeline stops, so it can't replace good data.",
+)
+add_table(
+    s,
+    [
+        ("Table", "In the source", "In our platform"),
+        ("Orders", "15,500", "15,500"),
+        ("Order items", "38,754", "38,754"),
+        ("Payments", "17,327", "17,327"),
+        ("Customers", "2,000", "2,000"),
+        ("Couriers", "150", "150"),
+        ("Restaurants", "120", "120"),
+    ],
+    y=1.95, h=4.55, widths=(2.2, 2.1, 2.1), size=16, numbers=True,
+)  # fmt: skip
 points(
     s, 7.8, 1.95, 4.83,
     [
         ("119 automatic tests, all passing", "They look for duplicates, gaps and odd values."),
-        ("An empty day stops the pipeline", "Good data is never replaced by nothing."),
-        ("Safe to run again", "Repeating a day gives the same result, with no duplicates."),
+        ("Empty data stops the pipeline", "Good data is never replaced by nothing."),
+        ("Safe to run again", "Repeating a day does not count anything twice."),
     ],
     step=1.6,
 )  # fmt: skip
 
-# ---------- 6. Profit ----------
+# ---------- 7. Safety and release ----------
 s = new_slide(
-    "Couriers cost more than we earn on an order",
-    "We earn about 18 on a delivered order, from commission and the delivery fee. Couriers cost "
-    "about 26. Discounts and refunds take almost 3 more. So we lose about 10. "
-    "Even if we stopped every discount and refund, we would still lose money. "
-    "Assumption to mention: courier pay per order is a city's shift pay for the day, shared "
-    "across that day's delivered orders, plus the average bonus.",
+    "Protected, checked and easy to rebuild",
+    "This slide is about how we look after the platform. Customer names, emails and phone "
+    "numbers stay out of the reporting tables. Passwords and keys are in a secure store, not in "
+    "the code. Each new version is checked automatically before it is published. And the cloud "
+    "setup is written as code, so we can create it again. It is also cheap to run, because the "
+    "data warehouse pauses when nobody uses it. For technical listeners: Terraform creates the "
+    "infrastructure, secrets are in AWS Parameter Store, and GitHub Actions tests and publishes "
+    "the Docker image.",
+)
+for i, (head, body) in enumerate(
+    [
+        ("Customer data is protected",
+         "Names, emails and phone numbers stay out of the reporting tables."),
+        ("Keys are kept safe", "They are in a secure store, never in the code."),
+        ("New versions are checked", "A version that fails its checks is not published."),
+        ("Easy to rebuild", "The cloud setup is code, and we keep our own copy of the raw data."),
+    ]
+):  # fmt: skip
+    card(
+        s, LEFT + (i % 2) * 6.07, 1.95 + (i // 2) * 2.35, 5.86, 2.15,
+        [(head, 21, True, DEEP), (body, 16, False, INK)], gap=6,
+    )  # fmt: skip
+
+# ---------- 8. Profit ----------
+s = new_slide(
+    "We earn €18 on a delivery and spend €28",
+    "On the average delivered order we earn about 18 euros, from commission and the delivery "
+    "fee. Couriers cost about 26. Discounts and refunds cost almost 3 more. So we lose about "
+    "10. If we stopped every discount and refund, we would still lose money. "
+    "If someone asks how courier cost is calculated: we take a city's shift pay for the day, "
+    "share it across that day's delivered orders, and add the average bonus. "
+    "This is our assumption, and the business should confirm it.",
 )
 text(s, LEFT, 1.85, 7.0, 0.35, [("Average per delivered order", 15, True, GREY)])
 chart = add_chart(
@@ -406,18 +469,18 @@ points(
         (f"{money(-124888)} in one month", "Across 12,402 delivered orders."),
         ("Discounts are a small part",
          f"Without any discounts or refunds, we would still lose about {money(90000)}."),
-        ("Two ways forward", "Fewer unused courier hours, or more income per order."),
+        ("Two ways forward", "Pay for fewer unused courier hours, or earn more per order."),
     ],
 )  # fmt: skip
 footnote(s, "Courier cost: a city’s daily shift pay shared across its delivered orders, plus bonus")
 
-# ---------- 7. Shifts ----------
+# ---------- 9. Shifts ----------
 s = new_slide(
-    "Half of courier shifts have no matching delivery",
-    "Fifty-three percent of planned shifts show no delivery by that courier in that time. "
-    "Coimbra stands out at two thirds. Be careful with this number: the spreadsheet shows "
-    "planned shifts, and couriers often deliver outside them. So this is the most we could be "
-    "wasting, not the exact amount. The first step is to record the hours really worked.",
+    "Half of planned shifts have no matching delivery",
+    "In 53 percent of planned shifts, we find no delivery by that courier during those hours. "
+    "In Coimbra it is two in three. Please be careful with this number. The spreadsheet shows "
+    "the plan, and couriers often deliver outside it. So this is the most we could be wasting, "
+    "not the exact amount. The first step is to record the hours couriers really work.",
 )
 text(s, LEFT, 1.85, 7.0, 0.35, [("Shifts with no matching delivery", 15, True, GREY)])
 chart = add_chart(
@@ -432,19 +495,19 @@ points(
     s, 8.4, 2.1, 4.23,
     [
         (f"Up to {money(146544)} in pay", "That is 1,834 of 3,472 planned shifts."),
-        ("Coimbra first", "Two in three shifts there have no matching delivery."),
+        ("Start with Coimbra", "Two in three shifts there have no matching delivery."),
         ("This is an upper limit", "Couriers also deliver outside their planned hours."),
     ],
 )  # fmt: skip
 
-# ---------- 8. Late deliveries ----------
+# ---------- 10. Late deliveries ----------
 s = new_slide(
-    "Late orders wait longer and travel slower",
-    "Late orders take 22 minutes longer. About half is lost on the road, and almost half between "
-    "the start of cooking and pickup. Distance is not the reason: late trips are slightly "
-    "shorter. We can't yet separate cooking from waiting for a courier, because the data has "
-    "no 'food is ready' time. I also checked the hour of day and found no clear rush-hour "
-    "pattern. Cancellations are similar for every cuisine, about 7 percent.",
+    "Late orders lose time at pickup and on the road",
+    "Late orders take 22 minutes longer. About 11 of those minutes are on the road, and about "
+    "10 are between the start of cooking and pickup. Distance is not the reason: late trips are "
+    "slightly shorter. We can't yet say if the food is slow or the courier is slow to arrive, "
+    "because the data has no 'food is ready' time. I also checked the hour of the day and found "
+    "no clear rush hour.",
 )
 text(s, LEFT, 1.85, 7.0, 0.35, [("Average minutes per order", 15, True, GREY)])
 chart = add_chart(
@@ -465,22 +528,23 @@ card(
 points(
     s, 8.5, 2.1, 4.13,
     [
-        ("Not a distance problem", "Late trips are slightly shorter: 4.7 km against 4.9 km."),
+        ("Distance is not the reason", "Late trips are slightly shorter: 4.7 km, not 4.9 km."),
         ("City and food type matter",
          "Porto is late most often (17.8%), Lisbon least (12.9%). Pizza 17.5%, sushi 11.8%."),
-        ("No clear rush hour", "Lateness changes little through the day."),
+        ("No clear rush hour", "No time of day stands out."),
     ],
     step=1.6,
 )  # fmt: skip
 
-# ---------- 9. Promotions ----------
+# ---------- 11. Promotions ----------
 s = new_slide(
     "No sign that promotions bring customers back",
-    "I looked at each customer's first order in October and asked: did they order again within "
-    "7 days? With a promotion 84 percent did, without one 85 percent. The small differences "
-    "between codes can be chance. This compares groups, it isn't an experiment, so the next "
-    "step is a proper test. Separately, the app gives every code the same discount, which is "
-    "not what the marketing sheet says. We need to ask which one is right.",
+    "I looked at each customer's first order in October. Did they order again within 7 days? "
+    "With a promotion, 84 percent did. Without one, 85 percent did. The small differences "
+    "between codes can be chance. This compares two groups. It is not an experiment, so the "
+    "next step is a real test. I also found that the app gives every code the same discount: "
+    "15 percent, up to 7 euros. The marketing sheet says SAVE20 and VIP25 should give a fixed "
+    "5 euros. We need to agree which one is right.",
 )
 text(
     s, LEFT, 1.85, 7.2, 0.35,
@@ -489,8 +553,8 @@ text(
 chart = add_chart(
     s, XL_CHART_TYPE.COLUMN_CLUSTERED, LEFT, 2.2, 7.4, 4.5,
     ["No promo", "WEEKEND5", "VIP25", "SAVE20", "LUNCH10", "WELCOME15"],
-    [("Returned", (0.849, 0.885, 0.833, 0.829, 0.822, 0.822))],
-    "0%", "Returned within 7 days: no promo 85%, codes between 82% and 89%",
+    [("Ordered again", (0.849, 0.885, 0.833, 0.829, 0.822, 0.822))],
+    "0%", "Ordered again within 7 days: no promo 85%, codes between 82% and 89%",
 )  # fmt: skip
 one_series(chart, "0%", [GREEN, SAGE, SAGE, SAGE, SAGE, SAGE])
 chart.font.size = Pt(12)
@@ -499,19 +563,44 @@ points(
     s, 8.6, 2.1, 4.03,
     [
         (f"{money(26292)} given in discounts", "On 4,283 orders in October."),
-        ("Every code works the same",
-         f"The app gives 15%, up to {money(7, 2)}. The marketing sheet has different rules."),
+        ("App and marketing disagree",
+         f"The app gives 15%, up to {money(7)}, on every code. Two should give {money(5)}."),
         ("Rules are not checked", "1,965 orders got a discount outside the campaign rules."),
     ],
     step=1.6,
 )  # fmt: skip
 
-# ---------- 10. Paid orders ----------
+# ---------- 12. Order outcomes ----------
+s = new_slide(
+    "One in five orders has no completed delivery",
+    "This is what happened to all 15,500 orders. Eighty percent were delivered. About 7 percent "
+    "were cancelled, and that is similar for every type of food. The order data I used has no "
+    "cancellation reason, so I can't say why. The other 2,000 orders never reached "
+    "'delivered' or 'cancelled'. The next slide looks at them.",
+)
+text(s, LEFT, 1.85, 7.0, 0.35, [("All orders, by result", 15, True, GREY)])
+chart = add_chart(
+    s, XL_CHART_TYPE.COLUMN_CLUSTERED, LEFT, 2.2, 7.2, 4.5,
+    ["Delivered", "No recorded delivery", "Cancelled"], [("Orders", (12402, 2000, 1098))],
+    "#,##0", "All orders: 12,402 delivered, 2,000 with no recorded delivery, 1,098 cancelled",
+)  # fmt: skip
+one_series(chart, "#,##0", [SAGE, ORANGE, SAGE])
+chart.value_axis.minimum_scale, chart.value_axis.maximum_scale = 0, 14000
+points(
+    s, 8.4, 2.1, 4.23,
+    [
+        ("80% are delivered", "That is 12,402 of 15,500 orders."),
+        ("7.1% are cancelled", "Between 6.5% and 8.4% for every type of food."),
+        ("12.9% have no final status", "Customers paid, but we can't see a delivery."),
+    ],
+)  # fmt: skip
+
+# ---------- 13. Paid orders ----------
 s = new_slide(
     "1,927 paid orders have no recorded delivery",
-    "These orders were paid, but their status never reached 'delivered'. They are spread over "
-    "the whole month, so they are not just recent orders. The food may have arrived without the "
-    "status being updated, or customers may have paid for nothing. We can't tell from the data, "
+    "Customers paid for these orders, but the status never became 'delivered'. They are spread "
+    "over the whole month, so they are not just new orders still on the way. Maybe the food "
+    "arrived and nobody updated the status. Maybe it never arrived. The data can't tell us, "
     "so someone needs to check a sample.",
 )
 text(s, LEFT, 1.85, 7.0, 0.35, [("Paid orders, by the last status recorded", 15, True, GREY)])
@@ -530,27 +619,28 @@ points(
         ("Check a sample now", "Call customers and couriers, and refund where needed."),
     ],
 )  # fmt: skip
+footnote(s, "Leaves out 73 orders from the last day, which may still have been on the way")
 
-# ---------- 11. Platform next ----------
+# ---------- 14. Platform next ----------
 s = new_slide(
-    "Three steps would make the platform stronger",
+    "Three gaps to close next",
     "The platform works today, and I want to be open about its limits. It runs on one laptop, "
-    "so if that is off, nothing runs and nobody is told. The app data only contains visits that "
-    "ended in an order, so we can't yet see where customers give up. And we only have planned "
+    "so if that is off, nothing runs and nobody is told. The app data has almost only visits "
+    "that ended in an order, so we can't see where customers give up. And we have the planned "
     "shifts, not the hours couriers really worked.",
 )
 for i, (head, now, then) in enumerate(
     [
-        ("Always on", "It runs on one laptop, so if that is off, nothing runs.",
+        ("Always on", "It runs on one laptop. If that is off, nothing runs.",
          "Move it to a server, with an outside monitor."),
-        ("See lost customers", "App data only shows visits that ended in an order.",
+        ("See lost customers", "Almost every visit in the data ended in an order.",
          "Record every visit, so we see where people leave."),
         ("Real courier hours", "We only have planned shifts, not hours really worked.",
          "Record when couriers start and stop work."),
     ]
 ):  # fmt: skip
     card(
-        s, LEFT + i * 4.08, 1.95, 3.77, 3.9,
+        s, LEFT + i * 4.08, 1.95, 3.77, 3.4,
         [
             (head, 21, True, DEEP),
             ("Today", 15, True, GREY),
@@ -561,17 +651,17 @@ for i, (head, now, then) in enumerate(
         gap=8, top=True,
     )  # fmt: skip
 
-# ---------- 12. Recommendations ----------
+# ---------- 15. Recommendations ----------
 s = new_slide(
     "Four decisions we need from you",
-    "I'd like to leave with an owner for each of these. The first has the most effect on profit. "
-    "The second matters most for customers, and it can start this week. Thank you. "
-    "I'm happy to take questions.",
+    "I would like each of these to have an owner before we leave. The first can help profit the "
+    "most. The second matters most to customers, and it can start this week. Thank you. "
+    "I am happy to take questions.",
     dark=True,
 )
 for i, (head, body) in enumerate(
     [
-        ("Match courier shifts to demand", "Start in Coimbra. Record real hours, then plan shifts."),
+        ("Match courier shifts to demand", "Start in Coimbra. Record real hours, then plan."),
         ("Check the 1,927 paid orders", "Review a sample this week and refund where needed."),
         ("Agree one set of promotion rules", "Then test if each code brings extra orders."),
         ("Cut pickup and road time", "Start in Porto and with the slowest restaurants."),
@@ -584,32 +674,69 @@ for i, (head, body) in enumerate(
         [(head, 23, True, WHITE), (body, 17, False, SAGE)], gap=2,
     )  # fmt: skip
 
-# ---------- 13. Appendix ----------
+# ---------- 16. Appendix: choices ----------
 s = new_slide(
-    "Appendix: our technical choices",
+    "Appendix: what we chose, and why",
     "Backup slide for technical questions. Don't present it unless someone asks.",
 )
-rows = [
-    ("Part", "Choice", "Why"),
-    ("Infrastructure", "Terraform, state in S3", "Everything is code and can be recreated"),
-    ("Raw data", "Parquet in S3, one file per day", "Rebuild the warehouse without the source"),
-    ("Warehouse", "Snowflake, smallest size", "Pauses after 60 seconds without use"),
-    ("Models", "dbt: 29 models, 119 tests", "Business rules are tested and reviewed"),
-    ("Schedule", "Airflow: retries, backfill, alerts", "43 daily runs loaded in order"),
-    ("Delivery", "Docker, GitHub Actions", "Every image is checked before publishing"),
-    ("Secrets", "AWS Parameter Store", "No keys in the code or the image"),
-]
-table = s.shapes.add_table(
-    len(rows), 3, Inches(LEFT), Inches(1.85), Inches(11.93), Inches(4.8)
-).table
-for c, width in enumerate((2.3, 4.6, 5.03)):
-    table.columns[c].width = Inches(width)
-for r, row in enumerate(rows):
-    for c, value in enumerate(row):
-        cell = table.cell(r, c)
-        cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-        bold = r == 0 or c == 0
-        write(cell.text_frame, [(value, 15, bold, WHITE if r == 0 else INK)], gap=0)
+add_table(
+    s,
+    [
+        ("Part", "Choice", "Why"),
+        ("Infrastructure", "Terraform, state in S3", "It is code, so we can create it again"),
+        ("Raw data", "Parquet in S3, one file per day", "We can reload without the source"),
+        ("Warehouse", "Snowflake, smallest size", "It pauses after 60 seconds without use"),
+        ("Models", "dbt: 29 models, 119 tests", "Each business rule is visible and tested"),
+        ("Schedule", "Airflow", "Retries, alerts and past days in one tool"),
+        ("Packaging", "Docker, GitHub Actions", "Only an image that passes is published"),
+        ("Secrets", "AWS Parameter Store", "No keys in the code or the image"),
+    ],
+    y=1.85, h=4.8, widths=(2.3, 4.6, 5.03),
+)  # fmt: skip
+
+# ---------- 17. Appendix: data model ----------
+s = new_slide(
+    "Appendix: the tables behind each answer",
+    "Backup slide for technical questions. The fct tables hold things that happened, such as an "
+    "order or a delivery. The dim tables describe them: the date, customer, restaurant and "
+    "courier. The first column names one row of each table, so nothing is counted twice.",
+)
+add_table(
+    s,
+    [
+        ("One row is", "Table", "Question"),
+        ("An order", "fct_orders", "Do we make money?"),
+        ("A delivered order", "fct_deliveries", "Why are deliveries late?"),
+        ("A planned shift", "fct_courier_shifts", "Do shifts match deliveries?"),
+        ("A promo order", "fct_promo_redemptions", "Are promotion rules followed?"),
+        ("An app visit", "fct_sessions", "What do customers do in the app?"),
+        ("A detail", "dim_date, dim_users, and 2 more", "Who, where and when?"),
+    ],
+    y=1.85, h=4.5, widths=(2.7, 4.5, 4.73),
+)  # fmt: skip
+
+# ---------- 18. Appendix: one order ----------
+s = new_slide(
+    "Appendix: how one order moves through the code",
+    "Backup slide for technical questions. Follow one order from top to bottom. The day is "
+    "part of the file name, so running a day again replaces the same file. The load deletes "
+    "that file's old rows and copies the new ones in one transaction. An order can still "
+    "appear in two daily files, so staging keeps only its newest version.",
+)
+add_table(
+    s,
+    [
+        ("Step", "File", "What it does"),
+        ("Start", "cdebite_pipeline.py", "Starts the run for one day"),
+        ("Extract", "postgres.py", "Reads the orders that changed that day"),
+        ("Store", "raw.py", "Saves one file per day in S3"),
+        ("Load", "snowflake_loader.py", "Replaces that file’s rows in Snowflake"),
+        ("Clean", "stg_postgres__orders.sql", "Keeps the newest version of each order"),
+        ("Calculate", "int_orders__courier_cost.sql", "Shares courier pay across deliveries"),
+        ("Answer", "fct_orders.sql", "Gives the margin of each order"),
+    ],
+    y=1.85, h=4.8, widths=(2.3, 4.6, 5.03),
+)  # fmt: skip
 
 prs.save(OUTPUT)
 print(f"Saved {OUTPUT} with {len(prs.slides)} slides")
